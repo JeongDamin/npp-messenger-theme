@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Notepad++ 사내메신저 강조 양식 실시간 테마 스크립트 v2.4.1 (아키텍처·극한검증 통합 완결판)
+Notepad++ 사내메신저 강조 양식 실시간 테마 스크립트 v2.4.2 (진단 로거·ABI 가드 통합판)
 =================================================================================
 지원 문법 및 단축키 함수 (충돌 없는 권장 단축키: 왼쪽 Ctrl + Alt + 1 ~ 6):
   1. (( 내용 ))   : 파란색 글씨 (앞뒤 공백 필수)             -> wrap_blue()          [Ctrl+Alt+1]
@@ -16,10 +16,12 @@ Notepad++ 사내메신저 강조 양식 실시간 테마 스크립트 v2.4.1 (�
     마우스 클릭이나 방향키로 강조 단어 '내부'에 진입해 수정할 때만 기호를 회색으로 임시 노출합니다.
   - 커서가 단어 내부에 들어가도 기호를 절대 노출하지 않으려면 REVEAL_MODE = 'never' 로 설정하세요.
 
-[보조 유틸리티]:
+[보조 유틸리티 및 사내 디버그 로거]:
   - install_shortcut_scripts(target_dir=None, npp_mod=None): 단축키 연결용 미니 스크립트 6종(msg_1_blue.py ~ msg_6_copy_plain.py)을
     사용자 PythonScript scripts 폴더에 일괄 생성(또는 복구)할 때 수동 호출할 수 있는 보조 함수입니다.
   - uninstall_auto_startup(npp_mod=None, restore_lazy=False): startup.py에 추가된 자동 실행 블록과 거절 플래그를 원본 인코딩 그대로 깔끔하게 제거합니다.
+  - open_debug_log() / dump_diagnostics(): 실시간 기록되는 UTF-8 진단 로그 파일(messenger_theme_debug.log)을 Notepad++ 새 탭으로 열거나 환경·상태 스냅샷을 덤프합니다.
+  - set_debug_log(enabled=True, verbose=False, echo_console=None) / clear_debug_log(): 런타임 중 로그 상세도·콘솔 출력을 즉시 전환하거나 로그를 초기화합니다.
 """
 
 import bisect
@@ -29,7 +31,9 @@ import io
 import os
 import re
 import sys
+import tempfile
 import time
+import traceback
 
 # ===========================================================================
 # [사용자 맞춤 설정] 필요에 따라 아래 값을 변경하세요.
@@ -41,6 +45,12 @@ AUTO_PROMPT_STARTUP = True     # 최초 수동 실행 시 자동 실행 등록 �
 ALLOW_MULTILINE = False        # 여러 줄 걸침 허용 여부 (기본 False: 줄 단위 안전 격리)
 PERMANENT_DELETE_MARKERS = False  # True 시 원본 기호를 문서에서 영구 삭제 (기본 False: 복사 시 기호 유지)
 MAX_AUTO_STYLE_BYTES = 2097152    # 대용량 로그(.txt > 2MB) 자동 열기 시 멈춤 방지 임계값 (수동 실행 탭은 제한 없음)
+
+DEBUG_LOG = True                  # True 시 오류·주요 이벤트를 messenger_theme_debug.log 에 자동 기록
+DEBUG_LOG_VERBOSE = False         # True 시 매 UPDATEUI·줄 캐시·선택 영역 상세 좌표까지 고빈도 추적
+DEBUG_LOG_CONSOLE = False         # True 시 일반 INFO/DEBUG 로그도 PythonScript 콘솔에 실시간 출력 (ERROR/WARN은 항상 출력)
+DEBUG_LOG_MAX_BYTES = 1048576     # 로그 파일 최대 크기 (기본 1MB 초과 시 .log.1 로 자동 롤오버)
+DEBUG_LOG_INCLUDE_TEXT = False    # 민감 사내 문서 보호를 위해 기본값은 길이·해시만 기록 (True 시 텍스트 샘플 일부 포함)
 
 LIGHT_BLUE_RGB = (0, 74, 173)    # WCAG 8.13:1 (#FFF), 색약 명도차(Delta L* 12.9 / 녹색약 18.4 / 청황색약 10.9) 네이비 블루
 LIGHT_RED_RGB = (212, 42, 32)    # WCAG 5.06:1 (#FFF), 파랑과 뚜렷한 명도·색조 분리 레드
@@ -121,7 +131,7 @@ B_LF = b'\n'
 B_NBSP_UTF8 = b'\xc2\xa0'
 B_IDEO_SPACE_UTF8 = b'\xe3\x80\x80'
 B_IDEO_SPACE_CP949 = b'\xa1\xa1'
-_CTRL_SCHEMA_VERSION = (2, 4, 1)
+_CTRL_SCHEMA_VERSION = (2, 4, 2)
 B_STAR2 = b'**'
 B_LP2 = b'(('
 B_RP2 = b'))'
@@ -358,18 +368,464 @@ def _show_message_box(npp_mod, message, title, flags=0):
     if sys.platform.startswith('win') and _is_real_npp_module(npp_mod):
         res = _win32_messagebox_w(npp_mod, msg_u, title_u, flags)
         if res is not None:
+            _debug_log('INFO', 'dialog.MessageBoxW', title=title_u, flags=flags, result=res)
             return res
     if PY2 and _ps_messagebox_uses_ansi(npp_mod):
+        _debug_log('INFO', 'dialog.MessageBoxA_fallback', title=title_u, flags=flags)
         return npp_mod.notepad.messageBox(
             _encode_ansi_arg(msg_u),
             _encode_ansi_arg(title_u),
             flags,
         )
+    _debug_log('INFO', 'dialog.messageBox_utf8', title=title_u, flags=flags)
     return npp_mod.notepad.messageBox(
         _to_utf8_arg(msg_u),
         _to_utf8_arg(title_u),
         flags,
     )
+
+
+# ===========================================================================
+# 사내 디버깅용 UTF-8 롤링 파일 · 콘솔 진단 로거 (재진입 방지 · 중복 예외 억제)
+# ===========================================================================
+_LOG_STATE = {
+    'path': None,
+    'npp_mod': None,
+    'in_log': False,
+    'boot_logged': False,
+    'abi_warned': False,
+    'err_dedup': {},
+    'seq': 0,
+}
+
+
+def _resolve_npp_mod_optional(npp_mod=None):
+    """명시적 npp_mod, 캐시된 모듈 또는 sys.modules['Npp']를 부작용 없이 조회합니다."""
+    if npp_mod is not None:
+        _LOG_STATE['npp_mod'] = npp_mod
+        return npp_mod
+    cached = _LOG_STATE.get('npp_mod')
+    if cached is not None:
+        return cached
+    mod = sys.modules.get('Npp')
+    if mod is not None:
+        _LOG_STATE['npp_mod'] = mod
+    return mod
+
+
+def _is_writable_dir_candidate(dir_u):
+    """지정 디렉터리가 생성 가능하고 쓰기 가능한지 예외 없이 점검합니다."""
+    if not dir_u:
+        return False
+    try:
+        if not os.path.isdir(dir_u):
+            os.makedirs(dir_u)
+        return os.access(dir_u, os.W_OK)
+    except Exception:
+        return False
+
+
+def get_debug_log_path(npp_mod=None):
+    """진단 로그 파일(messenger_theme_debug.log)의 절대 경로를 결정하고 반환합니다."""
+    npp_ref = _resolve_npp_mod_optional(npp_mod)
+    cached_path = _LOG_STATE.get('path')
+    if cached_path:
+        return cached_path
+
+    candidates = []
+    env_override = os.environ.get('MESSENGER_THEME_LOG_PATH')
+    if env_override:
+        env_u = _to_unicode_text(env_override).strip()
+        if env_u:
+            parent_u = os.path.dirname(os.path.abspath(env_u))
+            if _is_writable_dir_candidate(parent_u):
+                _LOG_STATE['path'] = os.path.abspath(env_u)
+                return _LOG_STATE['path']
+
+    if npp_ref is not None and hasattr(npp_ref, 'notepad'):
+        try:
+            fn = getattr(npp_ref.notepad, 'getPluginConfigDir', None)
+            if fn is not None:
+                raw_cfg = fn()
+                if raw_cfg:
+                    cfg_u = _to_unicode_text(raw_cfg)
+                    candidates.append(os.path.join(cfg_u, u'PythonScript'))
+        except Exception:
+            pass
+
+    if '__file__' in globals():
+        try:
+            here_u = _to_unicode_text(os.path.dirname(os.path.abspath(__file__)))
+            if here_u:
+                candidates.append(here_u)
+        except Exception:
+            pass
+
+    try:
+        tmp_u = _to_unicode_text(tempfile.gettempdir())
+        if tmp_u:
+            candidates.append(tmp_u)
+    except Exception:
+        pass
+
+    for cand_dir in candidates:
+        if _is_writable_dir_candidate(cand_dir):
+            resolved = os.path.join(cand_dir, u'messenger_theme_debug.log')
+            # npp_ref가 아직 없을 때 임시 경로로 고정되지 않도록, 실제 Npp 경로일 때만 영구 캐시
+            if npp_ref is not None:
+                _LOG_STATE['path'] = resolved
+            return resolved
+
+    return u'messenger_theme_debug.log'
+
+
+def _format_log_kv(val):
+    """로그 키-값 쌍을 한 줄 안전 유니코드 표현으로 직렬화합니다."""
+    try:
+        if isinstance(val, bytes):
+            if DEBUG_LOG_INCLUDE_TEXT:
+                sample = val[:64]
+                return u'bytes(len=%d,sample=%r)' % (len(val), sample)
+            return u'bytes(len=%d)' % len(val)
+        if PY2 and type(val).__name__ == 'unicode':
+            if (not DEBUG_LOG_INCLUDE_TEXT) and len(val) > 120:
+                return val[:120].replace(u'\r', u'\\r').replace(u'\n', u'\\n') + u'...(len=%d)' % len(val)
+            return val.replace(u'\r', u'\\r').replace(u'\n', u'\\n')
+        if (not PY2) and isinstance(val, str):
+            if (not DEBUG_LOG_INCLUDE_TEXT) and len(val) > 120:
+                return val[:120].replace('\r', '\\r').replace('\n', '\\n') + '...(len=%d)' % len(val)
+            return val.replace('\r', '\\r').replace('\n', '\\n')
+        return _to_unicode_text(repr(val))
+    except Exception:
+        return u'<unprintable>'
+
+
+def _rotate_log_if_needed(log_path):
+    """로그 파일이 DEBUG_LOG_MAX_BYTES를 초과하면 .1 백업으로 롤오버합니다."""
+    max_b = int(DEBUG_LOG_MAX_BYTES or 0)
+    if max_b <= 0 or (not os.path.exists(log_path)):
+        return
+    try:
+        if os.path.getsize(log_path) < max_b:
+            return
+        bak_path = log_path + u'.1'
+        if not _win32_replace_file(log_path, bak_path):
+            if os.path.exists(bak_path):
+                try:
+                    os.remove(bak_path)
+                except Exception:
+                    pass
+            os.rename(log_path, bak_path)
+    except Exception:
+        pass
+
+
+def _debug_log(level, event, msg=u'', npp_mod=None, **fields):
+    """UTF-8 롤링 파일과(필요 시) PythonScript 콘솔에 구조화된 진단 로그를 기록합니다."""
+    if not DEBUG_LOG:
+        return
+    if level == 'DEBUG' and (not DEBUG_LOG_VERBOSE):
+        return
+    if _LOG_STATE.get('in_log'):
+        return
+
+    _LOG_STATE['in_log'] = True
+    try:
+        npp_ref = _resolve_npp_mod_optional(npp_mod)
+        now = time.time()
+        lt = time.localtime(now)
+        ms = int((now - int(now)) * 1000.0)
+        ts_u = u'%04d-%02d-%02d %02d:%02d:%02d.%03d' % (
+            lt.tm_year, lt.tm_mon, lt.tm_mday, lt.tm_hour, lt.tm_min, lt.tm_sec, ms
+        )
+        _LOG_STATE['seq'] = int(_LOG_STATE.get('seq', 0)) + 1
+        parts = [
+            u'[%s]' % ts_u,
+            u'[#%05d]' % _LOG_STATE['seq'],
+            u'[%s]' % _to_unicode_text(level),
+            _to_unicode_text(event),
+        ]
+        if msg:
+            parts.append(u'- ' + _to_unicode_text(msg).replace(u'\r', u'\\r').replace(u'\n', u' | '))
+        if fields:
+            kv_items = []
+            for k in sorted(fields.keys()):
+                kv_items.append(u'%s=%s' % (_to_unicode_text(k), _format_log_kv(fields[k])))
+            parts.append(u'(' + u', '.join(kv_items) + u')')
+        line_u = u' '.join(parts)
+
+        log_path = get_debug_log_path(npp_ref)
+        _rotate_log_if_needed(log_path)
+        eol_u = u'\r\n' if sys.platform.startswith('win') else u'\n'
+        raw_line = (line_u + eol_u).encode('utf-8', 'replace')
+        with open(log_path, 'ab') as fp:
+            fp.write(raw_line)
+
+        echo_con = bool(DEBUG_LOG_CONSOLE) or (level in ('ERROR', 'WARN'))
+        if echo_con and npp_ref is not None and hasattr(npp_ref, 'console'):
+            con = getattr(npp_ref, 'console', None)
+            write_fn = getattr(con, 'writeError', None) if level == 'ERROR' else getattr(con, 'write', None)
+            if write_fn is None:
+                write_fn = getattr(con, 'write', None)
+            if write_fn is not None:
+                try:
+                    write_fn(_to_utf8_arg(u'[messenger_theme] ' + line_u + u'\n'))
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    finally:
+        _LOG_STATE['in_log'] = False
+
+
+def _log_exception(where, exc=None, npp_mod=None, throttle_sec=5.0, **fields):
+    """예외 타입·메시지·트레이스백을 중복 폭주 억제(throttle)와 함께 로그에 남깁니다."""
+    if not DEBUG_LOG:
+        return
+    try:
+        if exc is None:
+            exc = sys.exc_info()[1]
+        exc_type = type(exc).__name__ if exc is not None else 'UnknownError'
+        exc_msg = _safe_exc_unicode(exc) if exc is not None else u''
+        dedup_key = (where, exc_type, exc_msg)
+        now = time.time()
+        dedup_map = _LOG_STATE['err_dedup']
+        prev = dedup_map.get(dedup_key)
+        if prev is not None and throttle_sec > 0.0 and (now - prev[0]) < throttle_sec:
+            dedup_map[dedup_key] = (prev[0], prev[1] + 1)
+            return
+        suppressed = 0
+        if prev is not None and prev[1] > 0:
+            suppressed = prev[1]
+        dedup_map[dedup_key] = (now, 0)
+        if len(dedup_map) > 256:
+            dedup_map.clear()
+
+        tb_lines = traceback.format_exc()
+        tb_u = _to_unicode_text(tb_lines).strip()
+        if suppressed:
+            fields['suppressed_repeats'] = suppressed
+        _debug_log(
+            'ERROR',
+            where,
+            msg=u'%s: %s' % (_to_unicode_text(exc_type), exc_msg),
+            npp_mod=npp_mod,
+            traceback=tb_u,
+            **fields
+        )
+    except Exception:
+        pass
+
+
+def _parse_npp_version(npp_mod):
+    """Notepad++ 본체 버전(notepad.getVersion())을 정수 튜플(예: (8, 6, 5))로 반환합니다."""
+    try:
+        np = getattr(npp_mod, 'notepad', None)
+        fn = getattr(np, 'getVersion', None)
+        if fn is None:
+            return None
+        ver = fn()
+        if isinstance(ver, (tuple, list)):
+            return tuple(int(x) for x in ver if isinstance(x, _INT_TYPES))
+    except Exception:
+        pass
+    return None
+
+
+def _is_64bit_process():
+    """현재 Notepad++/Python 프로세스가 64비트(x64/ARM64)인지 판별합니다."""
+    try:
+        return sys.maxsize > (1 << 32)
+    except Exception:
+        return False
+
+
+def _has_unsafe_x64_gettextrange_abi(npp_mod, ed=None):
+    """PythonScript < 2.0(32비트 long Sci_PositionCR) + 64비트 Notepad++ >= 8.3(64비트 intptr_t) 조합의 크래시 위험을 감지합니다."""
+    if not _is_64bit_process():
+        return False
+    if ed is not None and getattr(ed, 'getTextRangeFull', None) is not None:
+        return False
+    ps_ver = _parse_ps_version(npp_mod)
+    if ps_ver is None or ps_ver[0] >= 2:
+        return False
+    npp_ver = _parse_npp_version(npp_mod)
+    if npp_ver is not None and len(npp_ver) >= 2 and (npp_ver[0], npp_ver[1]) < (8, 3):
+        return False
+    return True
+
+
+def _collect_env_diagnostics(npp_mod=None):
+    """사내 환경 디버깅을 위해 Notepad++·PythonScript·에디터·설정 상태를 딕셔너리로 수집합니다."""
+    npp_ref = _resolve_npp_mod_optional(npp_mod)
+    info = {
+        'script_version': '2.4.2',
+        'schema_version': _CTRL_SCHEMA_VERSION,
+        'python_version': sys.version.replace('\r', ' ').replace('\n', ' '),
+        'platform': sys.platform,
+        'arch_bits': 64 if _is_64bit_process() else 32,
+        'log_path': get_debug_log_path(npp_ref),
+        'reveal_mode': REVEAL_MODE,
+        'warn_missing_space': bool(WARN_MISSING_SPACE),
+        'allow_multiline': bool(ALLOW_MULTILINE),
+        'permanent_delete_markers': bool(PERMANENT_DELETE_MARKERS),
+        'debug_log_verbose': bool(DEBUG_LOG_VERBOSE),
+        'debug_log_console': bool(DEBUG_LOG_CONSOLE),
+    }
+    if npp_ref is not None and hasattr(npp_ref, 'notepad'):
+        np = npp_ref.notepad
+        info['ps_version'] = _parse_ps_version(npp_ref)
+        info['npp_version'] = _parse_npp_version(npp_ref)
+        info['ps_messagebox_ansi'] = _ps_messagebox_uses_ansi(npp_ref)
+        try:
+            info['buf_id'] = np.getCurrentBufferID()
+        except Exception:
+            pass
+        try:
+            info['lang_type'] = int(np.getLangType())
+        except Exception:
+            pass
+        try:
+            if hasattr(np, 'getCurrentView'):
+                info['current_view'] = int(np.getCurrentView())
+        except Exception:
+            pass
+        try:
+            cur_fn = getattr(np, 'getCurrentFilename', None)
+            if cur_fn is not None:
+                raw_fn = _to_unicode_text(cur_fn())
+                info['file_ext'] = os.path.splitext(raw_fn)[1]
+        except Exception:
+            pass
+        ed = getattr(npp_ref, 'editor', None)
+        if ed is not None:
+            info['has_getTextRangeFull'] = hasattr(ed, 'getTextRangeFull')
+            info['has_getTextRange'] = hasattr(ed, 'getTextRange')
+            info['unsafe_x64_gettextrange'] = _has_unsafe_x64_gettextrange_abi(npp_ref, ed)
+            for k, m_nm in (
+                ('codepage', 'getCodePage'),
+                ('doc_len', 'getLength'),
+                ('line_count', 'getLineCount'),
+                ('caret_pos', 'getCurrentPos'),
+                ('sel_start', 'getSelectionStart'),
+                ('sel_end', 'getSelectionEnd'),
+                ('lexer', 'getLexer'),
+                ('read_only', 'getReadOnly'),
+            ):
+                fn = getattr(ed, m_nm, None)
+                if fn is not None:
+                    try:
+                        info[k] = fn()
+                    except Exception as exc:
+                        info[k + '_err'] = _safe_exc_unicode(exc)
+            try:
+                info['theme_colors'] = _detect_theme_colors(ed, npp_notepad=np)
+            except Exception as exc:
+                info['theme_colors_err'] = _safe_exc_unicode(exc)
+        ctrl = getattr(np, '_messenger_theme_ctrl', None)
+        if ctrl is not None:
+            info['ctrl_enabled'] = getattr(ctrl, 'enabled', None)
+            info['ctrl_update_cb'] = getattr(ctrl, '_update_cb_registered', None)
+            info['ctrl_buffer_cb'] = getattr(ctrl, '_buffer_cb_registered', None)
+            info['ctrl_styled_bufs'] = len(getattr(ctrl, '_styled_buffers', ()))
+            info['ctrl_opted_in_bufs'] = len(getattr(ctrl, '_opted_in_buffers', ()))
+            info['ctrl_line_cache_views'] = len(getattr(ctrl, '_line_cache', {}))
+            info['ctrl_warn_indic_id'] = getattr(ctrl, '_warn_indic_id', None)
+    return info
+
+
+def _log_boot_diagnostics_once(npp_mod=None):
+    """세션 최초 활성화 시 Notepad++/PythonScript 환경 진단 정보를 1회 자동 기록합니다."""
+    if _LOG_STATE.get('boot_logged'):
+        return
+    _LOG_STATE['boot_logged'] = True
+    snap = _collect_env_diagnostics(npp_mod=npp_mod)
+    _debug_log('INFO', 'session.boot_diagnostics', npp_mod=npp_mod, **snap)
+
+
+def set_debug_log(enabled=True, verbose=False, echo_console=None, include_text=None):
+    """런타임 중 파일·콘솔 디버그 로깅 옵션(상세 추적·콘솔 출력 여부)을 즉시 변경합니다."""
+    global DEBUG_LOG, DEBUG_LOG_VERBOSE, DEBUG_LOG_CONSOLE, DEBUG_LOG_INCLUDE_TEXT
+    DEBUG_LOG = bool(enabled)
+    DEBUG_LOG_VERBOSE = bool(verbose)
+    if echo_console is not None:
+        DEBUG_LOG_CONSOLE = bool(echo_console)
+    if include_text is not None:
+        DEBUG_LOG_INCLUDE_TEXT = bool(include_text)
+    path = get_debug_log_path()
+    if DEBUG_LOG:
+        _debug_log(
+            'INFO',
+            'debug.config_updated',
+            enabled=DEBUG_LOG,
+            verbose=DEBUG_LOG_VERBOSE,
+            console=DEBUG_LOG_CONSOLE,
+            include_text=DEBUG_LOG_INCLUDE_TEXT,
+            path=path,
+        )
+    return path
+
+
+def clear_debug_log(npp_mod=None):
+    """현재 진단 로그 파일(.log 및 .log.1)을 비우고 새 헤더를 기록합니다."""
+    npp_ref = _resolve_npp_mod_optional(npp_mod)
+    log_path = get_debug_log_path(npp_ref)
+    _LOG_STATE['err_dedup'].clear()
+    for target in (log_path, log_path + u'.1'):
+        if os.path.exists(target):
+            try:
+                os.remove(target)
+            except Exception:
+                try:
+                    with open(target, 'wb') as fp:
+                        fp.write(b'')
+                except Exception:
+                    pass
+    _debug_log('INFO', 'debug.log_cleared', npp_mod=npp_ref, path=log_path)
+    return log_path
+
+
+def dump_diagnostics(npp_mod=None):
+    """현재 Notepad++ 탭·뷰·버전·컨트롤러 상태 전체를 로그 파일과 콘솔에 즉시 덤프합니다."""
+    npp_ref = _resolve_npp_mod_optional(npp_mod)
+    if npp_ref is None:
+        try:
+            import Npp as npp_ref
+            _LOG_STATE['npp_mod'] = npp_ref
+        except ImportError:
+            npp_ref = None
+    snap = _collect_env_diagnostics(npp_mod=npp_ref)
+    prev_enabled = DEBUG_LOG
+    prev_console = DEBUG_LOG_CONSOLE
+    try:
+        globals()['DEBUG_LOG'] = True
+        globals()['DEBUG_LOG_CONSOLE'] = True
+        _debug_log('INFO', 'debug.dump_diagnostics', npp_mod=npp_ref, **snap)
+    finally:
+        globals()['DEBUG_LOG'] = prev_enabled
+        globals()['DEBUG_LOG_CONSOLE'] = prev_console
+    return snap
+
+
+def open_debug_log(npp_mod=None):
+    """진단 스냅샷을 1회 추가 기록한 뒤 Notepad++ 편집창의 새 탭으로 로그 파일을 바로 엽니다."""
+    npp_ref = _resolve_npp_mod_optional(npp_mod)
+    if npp_ref is None:
+        try:
+            import Npp as npp_ref
+            _LOG_STATE['npp_mod'] = npp_ref
+        except ImportError:
+            npp_ref = None
+    dump_diagnostics(npp_mod=npp_ref)
+    log_path = get_debug_log_path(npp_ref)
+    if npp_ref is not None and hasattr(npp_ref, 'notepad'):
+        try:
+            open_fn = getattr(npp_ref.notepad, 'open', None)
+            if open_fn is not None:
+                open_fn(_to_utf8_arg(log_path))
+        except Exception as exc:
+            _log_exception('debug.open_debug_log', exc, npp_mod=npp_ref, path=log_path)
+    return log_path
 
 
 def _codepage_to_encoding(codepage):
@@ -390,9 +846,41 @@ def _codepage_to_encoding(codepage):
     return 'utf-8'
 
 
-def _get_text_range_fn(ed):
-    """PythonScript 2.x/3.x 호환 바이트 범위 추출 콜러블(getTextRangeFull 우선)을 반환합니다."""
-    raw_fn = getattr(ed, 'getTextRangeFull', None) or getattr(ed, 'getTextRange', None)
+def _get_text_range_fn(ed, npp_mod=None):
+    """PythonScript 2.x/3.x 호환 바이트 범위 추출 콜러블(getTextRangeFull 우선·x64 ABI 보호 포함)을 반환합니다."""
+    raw_full = getattr(ed, 'getTextRangeFull', None)
+    if raw_full is not None:
+        raw_fn = raw_full
+    else:
+        npp_ref = _resolve_npp_mod_optional(npp_mod)
+        if _has_unsafe_x64_gettextrange_abi(npp_ref, ed):
+            if not _LOG_STATE.get('abi_warned'):
+                _LOG_STATE['abi_warned'] = True
+                _debug_log(
+                    'WARN',
+                    'abi.gettextrange_x64_fallback',
+                    u'PythonScript < 2.0 on 64-bit Notepad++ >= 8.3 detected; bypassing editor.getTextRange to prevent Sci_TextRange ABI crash',
+                    npp_mod=npp_ref,
+                )
+            if not hasattr(ed, 'getText'):
+                return None
+
+            def _slice_via_gettext(start, end):
+                """구버전 PythonScript 1.5.x x64 환경에서 getText() 바이트 슬라이스로 안전 폴백합니다."""
+                try:
+                    s_i = max(0, int(start))
+                    e_i = max(s_i, int(end))
+                    cp_now = ed.getCodePage() if hasattr(ed, 'getCodePage') else 65001
+                    raw_all = to_buffer_bytes(ed.getText(), codepage=cp_now)
+                    sliced = raw_all[s_i:e_i]
+                    return sliced if PY2 else from_buffer_bytes(sliced, codepage=cp_now)
+                except Exception as exc:
+                    _log_exception('editor.slice_via_gettext', exc, start=start, end=end)
+                    return b'' if PY2 else ''
+
+            return _slice_via_gettext
+        raw_fn = getattr(ed, 'getTextRange', None)
+
     if raw_fn is None:
         return None
 
@@ -405,6 +893,9 @@ def _get_text_range_fn(ed):
             return raw_fn(start, end)
         except UnicodeError:
             return ''
+        except Exception as exc:
+            _log_exception('editor.getTextRange', exc, start=start, end=end)
+            return b'' if PY2 else ''
 
     return _safe_text_range
 
@@ -1379,7 +1870,7 @@ def clear_editor_styling(ed, orig_metrics=None, warn_indic_id=None):
 # ===========================================================================
 STARTUP_BLOCK = (
     u'\n# --- Notepad++ Messenger Theme Auto-Start ---\n'
-    u'import os as _mt_os, sys as _mt_sys\n'
+    u'import os as _mt_os, sys as _mt_sys, traceback as _mt_tb\n'
     u'_mt_dir = _mt_os.path.dirname(_mt_os.path.abspath(__file__)) if "__file__" in globals() else _mt_os.getcwd()\n'
     u'if _mt_dir not in _mt_sys.path:\n'
     u'    _mt_sys.path.insert(0, _mt_dir)\n'
@@ -1387,7 +1878,11 @@ STARTUP_BLOCK = (
     u'    import messenger_theme as _mt_mod\n'
     u'    _mt_mod.enable_messenger_theme()\n'
     u'except Exception:\n'
-    u'    pass\n'
+    u'    try:\n'
+    u'        import Npp as _mt_npp\n'
+    u'        _mt_npp.console.writeError("[messenger_theme startup error]\\n" + _mt_tb.format_exc())\n'
+    u'    except Exception:\n'
+    u'        pass\n'
     u'# --------------------------------------------\n'
 )
 
@@ -1564,7 +2059,8 @@ def maybe_prompt_auto_startup(npp_mod):
         return
     try:
         cfg_dir = _decode_ps_path(npp_mod.notepad.getPluginConfigDir())
-    except Exception:
+    except Exception as exc:
+        _log_exception('startup.getPluginConfigDir', exc, npp_mod=npp_mod)
         return
 
     ps_cfg_dir = os.path.join(cfg_dir, u'PythonScript')
@@ -1574,6 +2070,7 @@ def maybe_prompt_auto_startup(npp_mod):
     cnf_path = os.path.join(cfg_dir, u'PythonScriptStartup.cnf')
 
     if os.path.exists(decline_flag):
+        _debug_log('DEBUG', 'startup.skip_declined', npp_mod=npp_mod, flag=decline_flag)
         return
 
     existing_startup = u''
@@ -1583,10 +2080,13 @@ def maybe_prompt_auto_startup(npp_mod):
         try:
             existing_startup, startup_enc, raw_startup = _read_text_preserve_encoding(startup_py)
             if existing_startup is None:
+                _debug_log('WARN', 'startup.encoding_unrecognized', npp_mod=npp_mod, path=startup_py)
                 return
             if _STARTUP_IMPORT_RE.search(existing_startup):
+                _debug_log('DEBUG', 'startup.already_registered', npp_mod=npp_mod, path=startup_py)
                 return
-        except Exception:
+        except Exception as exc:
+            _log_exception('startup.read_startup_py', exc, npp_mod=npp_mod, path=startup_py)
             return
 
     if not hasattr(npp_mod, 'MESSAGEBOXFLAGS'):
@@ -1608,8 +2108,9 @@ def maybe_prompt_auto_startup(npp_mod):
             if not os.path.isdir(ps_cfg_dir):
                 os.makedirs(ps_cfg_dir)
             _atomic_write_text(decline_flag, u'declined\n', encoding='utf-8')
-        except Exception:
-            pass
+            _debug_log('INFO', 'startup.declined', npp_mod=npp_mod, flag=decline_flag)
+        except Exception as exc:
+            _log_exception('startup.write_decline_flag', exc, npp_mod=npp_mod, flag=decline_flag)
         return
 
     if ans == mb.RESULTYES:
@@ -1655,7 +2156,17 @@ def maybe_prompt_auto_startup(npp_mod):
                     _atomic_write_text(cnf_path, cnf_txt + c_sep + u'SETTING/STARTUP/ATSTARTUP\n', encoding=cnf_enc)
             else:
                 _atomic_write_text(cnf_path, u'SETTING/STARTUP/ATSTARTUP\n', encoding='utf-8')
+            _debug_log(
+                'INFO',
+                'startup.registered',
+                npp_mod=npp_mod,
+                startup_py=startup_py,
+                startup_enc=startup_enc,
+                cnf_path=cnf_path,
+                cnf_enc=cnf_enc,
+            )
         except Exception as exc:
+            _log_exception('startup.register_failed', exc, npp_mod=npp_mod, startup_py=startup_py, cnf_path=cnf_path)
             try:
                 _show_message_box(
                     npp_mod,
@@ -1665,8 +2176,8 @@ def maybe_prompt_auto_startup(npp_mod):
                     u'사내메신저 강조 테마 등록 실패',
                     0,
                 )
-            except Exception:
-                pass
+            except Exception as dlg_exc:
+                _log_exception('startup.error_dialog_failed', dlg_exc, npp_mod=npp_mod)
 
 
 # ===========================================================================
@@ -2420,8 +2931,14 @@ class MessengerThemeController(object):
             return
         try:
             self._style_active_editor_impl(force=force, target_view=target_view, selection_only=selection_only)
-        except Exception:
-            pass
+        except Exception as exc:
+            _log_exception(
+                'ctrl.style_active_editor',
+                exc,
+                npp_mod=self.npp,
+                force=force,
+                selection_only=selection_only,
+            )
 
     def _style_active_editor_impl(self, force=False, target_view=None, selection_only=False):
         """현재 활성 에디터 탭의 언어·크기 서킷 브레이커를 점검하고 스타일링 또는 원복을 수행합니다."""
@@ -2431,6 +2948,7 @@ class MessengerThemeController(object):
         view_key = (buf_id, slot)
 
         if not self._is_target_buffer():
+            _debug_log('DEBUG', 'ctrl.skip_non_target_buffer', npp_mod=self.npp, buf_id=buf_id, slot=slot)
             self._revert_non_target_buffer(ed, slot, buf_id, view_key)
             return
         self._non_txt_buffers.discard(buf_id)
@@ -2439,6 +2957,14 @@ class MessengerThemeController(object):
         try:
             doc_len = ed.getLength()
             if MAX_AUTO_STYLE_BYTES > 0 and doc_len > MAX_AUTO_STYLE_BYTES and (buf_id not in self._opted_in_buffers):
+                _debug_log(
+                    'INFO',
+                    'ctrl.circuit_breaker_large_file',
+                    npp_mod=self.npp,
+                    buf_id=buf_id,
+                    doc_len=doc_len,
+                    limit=MAX_AUTO_STYLE_BYTES,
+                )
                 if slot in self._orig_view_metrics:
                     _restore_view_metrics(ed, orig_metrics=self._orig_view_metrics.get(slot))
                 self._configured_views.discard(view_key)
@@ -2461,6 +2987,20 @@ class MessengerThemeController(object):
 
             cp = ed.getCodePage()
             caret_pos, sel_s, sel_e = self.get_selection_bounds(ed)
+            if DEBUG_LOG_VERBOSE:
+                _debug_log(
+                    'DEBUG',
+                    'ctrl.style_pass',
+                    npp_mod=self.npp,
+                    buf_id=buf_id,
+                    slot=slot,
+                    cp=cp,
+                    doc_len=doc_len,
+                    caret=caret_pos,
+                    sel=(sel_s, sel_e),
+                    force=force,
+                    sel_only=selection_only,
+                )
             if PERMANENT_DELETE_MARKERS:
                 self._apply_permanent_delete_mode(ed, cp, doc_len, caret_pos, buf_id)
                 return
@@ -2470,7 +3010,7 @@ class MessengerThemeController(object):
                 self._update_status_bar(is_target=True)
                 return
 
-            get_range = _get_text_range_fn(ed)
+            get_range = _get_text_range_fn(ed, npp_mod=self.npp)
             can_line_style = (not ALLOW_MULTILINE) and (get_range is not None)
             has_line_api = can_line_style and hasattr(ed, 'getLineCount') and hasattr(ed, 'positionFromLine')
             if has_line_api and hasattr(ed, 'getLineEndPosition'):
@@ -2498,6 +3038,16 @@ class MessengerThemeController(object):
                     apply_runs_to_editor(ed, runs)
                     self._apply_warning_indicators(ed, self._collect_warnings_for_bytes(raw_full, cp))
                     self._record_styled_buffer(ed, buf_id)
+                else:
+                    _debug_log(
+                        'WARN',
+                        'ctrl.byte_length_mismatch',
+                        npp_mod=self.npp,
+                        buf_id=buf_id,
+                        cp=cp,
+                        doc_len=doc_len,
+                        raw_len=len(raw_full),
+                    )
 
             self._update_status_bar(is_target=True)
         finally:
@@ -2513,7 +3063,8 @@ class MessengerThemeController(object):
             if bid in self._non_txt_buffers:
                 return -1
             return self.npp.LANGTYPE.TXT
-        except Exception:
+        except Exception as exc:
+            _log_exception('ctrl.get_buffer_lang_safe', exc, npp_mod=self.npp, bid=bid)
             return None
 
     def on_buffer_event(self, args):
@@ -2522,11 +3073,13 @@ class MessengerThemeController(object):
             return
         try:
             self._on_buffer_event_impl(args)
-        except Exception:
-            pass
+        except Exception as exc:
+            _log_exception('ctrl.on_buffer_event', exc, npp_mod=self.npp, args=args)
 
     def _on_buffer_event_impl(self, args):
         """탭 전환·언어 변경·저장·리로드·닫기 이벤트에 맞춰 캐시와 스타일 상태를 동기화합니다."""
+        if DEBUG_LOG_VERBOSE:
+            _debug_log('DEBUG', 'ctrl.buffer_event', npp_mod=self.npp, args=args)
         if isinstance(args, dict):
             ev_code = args.get('code')
             ev_buf = args.get('bufferID')
@@ -2563,16 +3116,16 @@ class MessengerThemeController(object):
                         if doc_len > 0:
                             ed.setIndicatorCurrent(self._warn_indic_id)
                             ed.indicatorClearRange(0, doc_len)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _log_exception('ctrl.lazy_revert_buffer', exc, npp_mod=self.npp, buf_id=buf_id)
                 self._styled_buffers.discard(buf_id)
                 self._styled_doc_ptrs.pop(buf_id, None)
             if buf_id in self._orig_lang_types:
                 orig_lt = self._orig_lang_types.pop(buf_id)
                 try:
                     self.npp.notepad.setLangType(orig_lt)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _log_exception('ctrl.restore_lang_type', exc, npp_mod=self.npp, buf_id=buf_id, orig_lt=orig_lt)
             self._maybe_clear_buffer_callback()
             return
 
@@ -2621,16 +3174,20 @@ class MessengerThemeController(object):
                 return
             sel_only = (REVEAL_MODE != 'never') and ((updated & 1) == 0) and ((updated & 2) != 0)
             self.style_active_editor(force=False, selection_only=sel_only)
-        except Exception:
-            pass
+        except Exception as exc:
+            _log_exception('ctrl.on_update_ui', exc, npp_mod=self.npp, args=args)
         finally:
             if gc_was_on:
                 gc.enable()
 
     def enable(self, manual_on_current_tab=False):
         """사내메신저 테마 콜백을 활성화하고 대상(.txt 또는 수동 지정) 탭에 즉시 스타일을 적용합니다."""
+        _resolve_npp_mod_optional(self.npp)
+        _log_boot_diagnostics_once(self.npp)
         self._ensure_callbacks()
         self.enabled = True
+        buf_id = None
+        cur_lang = None
         if manual_on_current_tab:
             buf_id = self.npp.notepad.getCurrentBufferID()
             self._opted_in_buffers.add(buf_id)
@@ -2644,6 +3201,15 @@ class MessengerThemeController(object):
                     self.npp.notepad.setLangType(self.npp.LANGTYPE.TXT)
                 finally:
                     self._is_styling = prev_styling
+        _debug_log(
+            'INFO',
+            'ctrl.enable',
+            npp_mod=self.npp,
+            manual_on_current_tab=manual_on_current_tab,
+            buf_id=buf_id,
+            orig_lang=cur_lang,
+            reveal_mode=REVEAL_MODE,
+        )
         self._last_state.clear()
         self._line_cache.clear()
         self._buf_hot_lines.clear()
@@ -2665,6 +3231,14 @@ class MessengerThemeController(object):
         cur_buf_id = self.npp.notepad.getCurrentBufferID()
         active_ed = self.npp.editor
         active_slot = self._view_slot(active_ed)
+        _debug_log(
+            'INFO',
+            'ctrl.disable',
+            npp_mod=self.npp,
+            cur_buf_id=cur_buf_id,
+            active_slot=active_slot,
+            styled_buffers=len(self._styled_buffers),
+        )
 
         for idx, view in enumerate((self.npp.editor1, self.npp.editor2)):
             if idx in self._orig_view_metrics:
@@ -2683,8 +3257,8 @@ class MessengerThemeController(object):
                     if doc_len > 0:
                         active_ed.setIndicatorCurrent(self._warn_indic_id)
                         active_ed.indicatorClearRange(0, doc_len)
-            except Exception:
-                pass
+            except Exception as exc:
+                _log_exception('ctrl.disable_clear_active', exc, npp_mod=self.npp, buf_id=cur_buf_id)
             self._styled_buffers.discard(cur_buf_id)
             self._styled_doc_ptrs.pop(cur_buf_id, None)
 
@@ -2722,15 +3296,15 @@ class MessengerThemeController(object):
                     for bid in matched_bufs:
                         self._styled_buffers.discard(bid)
                         self._styled_doc_ptrs.pop(bid, None)
-            except Exception:
-                pass
+            except Exception as exc:
+                _log_exception('ctrl.disable_clear_other_view', exc, npp_mod=self.npp, other_slot=other_slot)
 
         if cur_buf_id in self._orig_lang_types:
             orig_lt = self._orig_lang_types.pop(cur_buf_id)
             try:
                 self.npp.notepad.setLangType(orig_lt)
-            except Exception:
-                pass
+            except Exception as exc:
+                _log_exception('ctrl.disable_restore_lang', exc, npp_mod=self.npp, buf_id=cur_buf_id, orig_lt=orig_lt)
 
         self._maybe_clear_buffer_callback()
         self.set_status(u"[사내메신저 테마: 꺼짐] 원본 기호('((', '[[', '**') 전체 표시")
@@ -2739,6 +3313,7 @@ class MessengerThemeController(object):
         """사내메신저 테마의 켜짐/꺼짐 상태를 디바운스 보호와 함께 전환합니다(대기 탭에서는 현재 탭 수동 활성화)."""
         now = time.time()
         if now - self._last_toggle_ts < 0.25:
+            _debug_log('DEBUG', 'ctrl.toggle_debounced', npp_mod=self.npp)
             return
         self._last_toggle_ts = now
         if self.enabled and self._is_target_buffer():
@@ -2778,8 +3353,8 @@ class MessengerThemeController(object):
         """Notepad++ 상태 표시줄의 문서 형식 섹션에 안내 문자열을 예외 없이 기록합니다."""
         try:
             self.npp.notepad.setStatusBar(self.npp.STATUSBARSECTION.DOCTYPE, _to_utf8_arg(msg))
-        except Exception:
-            pass
+        except Exception as exc:
+            _log_exception('ctrl.setStatusBar', exc, npp_mod=self.npp)
 
 
 # ===========================================================================
@@ -3777,6 +4352,7 @@ def _wrap_active_selection(open_tok, close_tok, npp_mod=None, auto_word_expand=T
     """현재 에디터 선택 영역에 단일 Undo 단위로 강조 감싸기·해제·교체를 실행합니다."""
     if npp_mod is None:
         import Npp as npp_mod
+    _resolve_npp_mod_optional(npp_mod)
 
     ctrl = _ensure_controller_instance(npp_mod)
     if not ctrl.enabled:
@@ -3784,15 +4360,26 @@ def _wrap_active_selection(open_tok, close_tok, npp_mod=None, auto_word_expand=T
 
     ed = npp_mod.editor
     if not _check_selection_edit_guards(ed, ctrl):
+        _debug_log('INFO', 'shortcut.blocked_by_guard', npp_mod=npp_mod, open_tok=open_tok)
         return
 
     cp = ed.getCodePage()
     doc_len = ed.getLength()
-    get_range = _get_text_range_fn(ed)
+    get_range = _get_text_range_fn(ed, npp_mod=npp_mod)
     is_bracket = (open_tok, close_tok) in _BRACKET_PAIR_SET
     tok_spec = (open_tok, close_tok, is_bracket)
     bounds_fn = getattr(ctrl, 'get_selection_bounds', None) or ctrl._get_selection_bounds
     caret_pos, sel_s, sel_e = bounds_fn(ed)
+    _debug_log(
+        'INFO',
+        'shortcut.wrap_start',
+        npp_mod=npp_mod,
+        open_tok=open_tok,
+        cp=cp,
+        doc_len=doc_len,
+        caret=caret_pos,
+        sel=(sel_s, sel_e),
+    )
 
     undo_started = False
     ctrl._is_mutating = True
@@ -3854,6 +4441,19 @@ def _wrap_active_selection(open_tok, close_tok, npp_mod=None, auto_word_expand=T
         ed.replaceSel(replaced)
         new_pos = sel_s + len(to_buffer_bytes(replaced, cp))
         _select_range(ed, new_pos, new_pos)
+    except Exception as exc:
+        _log_exception(
+            'shortcut.wrap_failed',
+            exc,
+            npp_mod=npp_mod,
+            throttle_sec=0.0,
+            open_tok=open_tok,
+            cp=cp,
+            doc_len=doc_len,
+            caret=caret_pos,
+            sel=(sel_s, sel_e),
+        )
+        raise
     finally:
         try:
             if undo_started and hasattr(ed, 'endUndoAction'):
@@ -3862,8 +4462,20 @@ def _wrap_active_selection(open_tok, close_tok, npp_mod=None, auto_word_expand=T
             ctrl._is_mutating = False
         try:
             ctrl.style_active_editor(force=True)
-        except Exception:
-            pass
+        except Exception as exc:
+            _log_exception('shortcut.post_style_failed', exc, npp_mod=npp_mod)
+        if DEBUG_LOG_VERBOSE:
+            try:
+                _debug_log(
+                    'DEBUG',
+                    'shortcut.wrap_done',
+                    npp_mod=npp_mod,
+                    open_tok=open_tok,
+                    new_len=ed.getLength(),
+                    new_caret=ed.getCurrentPos(),
+                )
+            except Exception:
+                pass
 
 
 def wrap_blue():
@@ -3895,32 +4507,47 @@ def copy_plain_without_markers(npp_mod=None):
     """선택 영역(또는 전체 문서)에서 (( , [[ , ** 기호만 제거한 순수 텍스트를 클립보드에 복사합니다."""
     if npp_mod is None:
         import Npp as npp_mod
-    ed = npp_mod.editor
-    cp = ed.getCodePage()
-    src = ed.getSelText() or ed.getText()
-    raw = to_buffer_bytes(src, codepage=cp)
-    if not raw:
+    _resolve_npp_mod_optional(npp_mod)
+    try:
+        ed = npp_mod.editor
+        cp = ed.getCodePage()
+        src = ed.getSelText() or ed.getText()
+        raw = to_buffer_bytes(src, codepage=cp)
+        if not raw:
+            _debug_log('INFO', 'shortcut.copy_plain_empty', npp_mod=npp_mod, cp=cp)
+            try:
+                empty_msg = u'[사내메신저 테마] 복사할 텍스트가 없습니다. 텍스트를 입력하거나 영역을 선택한 뒤 다시 실행하세요.'
+                npp_mod.notepad.setStatusBar(npp_mod.STATUSBARSECTION.DOCTYPE, _to_utf8_arg(empty_msg))
+            except Exception as exc:
+                _log_exception('shortcut.copy_plain_status', exc, npp_mod=npp_mod)
+            return b''
+
+        stripped, _ = build_stripped_bytes_and_runs(raw, multiline=ALLOW_MULTILINE, codepage=cp)
         try:
-            empty_msg = u'[사내메신저 테마] 복사할 텍스트가 없습니다. 텍스트를 입력하거나 영역을 선택한 뒤 다시 실행하세요.'
-            npp_mod.notepad.setStatusBar(npp_mod.STATUSBARSECTION.DOCTYPE, _to_utf8_arg(empty_msg))
-        except Exception:
-            pass
-        return b''
+            ed.copyText(stripped)
+        except TypeError:
+            ed.copyText(from_buffer_bytes(stripped, codepage=cp))
 
-    stripped, _ = build_stripped_bytes_and_runs(raw, multiline=ALLOW_MULTILINE, codepage=cp)
-    try:
-        ed.copyText(stripped)
-    except TypeError:
-        ed.copyText(from_buffer_bytes(stripped, codepage=cp))
-
-    has_removed = (len(raw) > len(stripped))
-    try:
-        detail_ko = u'강조 기호 자동 제거됨' if has_removed else u'제거할 강조 기호 없음'
-        msg = u'[사내메신저 테마] 기호 제외 텍스트 복사 완료 (%s)' % detail_ko
-        npp_mod.notepad.setStatusBar(npp_mod.STATUSBARSECTION.DOCTYPE, _to_utf8_arg(msg))
-    except Exception:
-        pass
-    return stripped
+        has_removed = (len(raw) > len(stripped))
+        _debug_log(
+            'INFO',
+            'shortcut.copy_plain_ok',
+            npp_mod=npp_mod,
+            cp=cp,
+            raw_len=len(raw),
+            stripped_len=len(stripped),
+            markers_removed=has_removed,
+        )
+        try:
+            detail_ko = u'강조 기호 자동 제거됨' if has_removed else u'제거할 강조 기호 없음'
+            msg = u'[사내메신저 테마] 기호 제외 텍스트 복사 완료 (%s)' % detail_ko
+            npp_mod.notepad.setStatusBar(npp_mod.STATUSBARSECTION.DOCTYPE, _to_utf8_arg(msg))
+        except Exception as exc:
+            _log_exception('shortcut.copy_plain_status', exc, npp_mod=npp_mod)
+        return stripped
+    except Exception as exc:
+        _log_exception('shortcut.copy_plain_failed', exc, npp_mod=npp_mod, throttle_sec=0.0)
+        raise
 
 
 SHORTCUT_MINI_SCRIPTS = (
@@ -3953,6 +4580,7 @@ def install_shortcut_scripts(target_dir=None, npp_mod=None):
     if target_dir is None:
         if npp_mod is None:
             import Npp as npp_mod
+        _resolve_npp_mod_optional(npp_mod)
         cfg_dir = _decode_ps_path(npp_mod.notepad.getPluginConfigDir())
         target_dir = os.path.join(cfg_dir, u'PythonScript', u'scripts')
     else:
@@ -3975,7 +4603,9 @@ def install_shortcut_scripts(target_dir=None, npp_mod=None):
                     _atomic_write_text(bak_p, old_raw)
             _atomic_write_text(fpath, new_src, encoding='utf-8')
             created.append(fpath)
+        _debug_log('INFO', 'install.mini_scripts_ok', npp_mod=npp_mod, target_dir=target_dir, count=len(created))
     except (OSError, IOError) as exc:
+        _log_exception('install.mini_scripts_failed', exc, npp_mod=npp_mod, target_dir=target_dir)
         if npp_mod is not None and hasattr(npp_mod, 'notepad'):
             try:
                 _show_message_box(
@@ -3987,8 +4617,8 @@ def install_shortcut_scripts(target_dir=None, npp_mod=None):
                     u'단축키 미니 스크립트 생성 실패',
                     0,
                 )
-            except Exception:
-                pass
+            except Exception as dlg_exc:
+                _log_exception('install.error_dialog_failed', dlg_exc, npp_mod=npp_mod)
         return []
 
     if npp_mod is not None and hasattr(npp_mod, 'notepad'):
@@ -4006,8 +4636,8 @@ def install_shortcut_scripts(target_dir=None, npp_mod=None):
                 u'단축키 미니 스크립트 생성 완료',
                 0,
             )
-        except Exception:
-            pass
+        except Exception as dlg_exc:
+            _log_exception('install.done_dialog_failed', dlg_exc, npp_mod=npp_mod)
 
     return created
 
@@ -4178,9 +4808,11 @@ def uninstall_auto_startup(npp_mod=None, restore_lazy=False):
     """startup.py에서 사내메신저 테마 자동 실행 블록만 바이트 무결성(CRLF/LF·말미 개행 보존)으로 제거합니다."""
     if npp_mod is None:
         import Npp as npp_mod
+    _resolve_npp_mod_optional(npp_mod)
     try:
         cfg_dir = _decode_ps_path(npp_mod.notepad.getPluginConfigDir())
-    except Exception:
+    except Exception as exc:
+        _log_exception('uninstall.getPluginConfigDir', exc, npp_mod=npp_mod)
         return False
 
     ps_cfg_dir = os.path.join(cfg_dir, u'PythonScript')
@@ -4193,13 +4825,14 @@ def uninstall_auto_startup(npp_mod=None, restore_lazy=False):
         try:
             os.remove(decline_flag)
             changed = True
-        except Exception:
-            pass
+        except Exception as exc:
+            _log_exception('uninstall.remove_decline_flag', exc, npp_mod=npp_mod, flag=decline_flag)
 
     if os.path.exists(startup_py):
         try:
             txt, enc, raw_b = _read_text_preserve_encoding(startup_py)
-        except Exception:
+        except Exception as exc:
+            _log_exception('uninstall.read_startup_py', exc, npp_mod=npp_mod, path=startup_py)
             txt, enc, raw_b = (None, None, b'')
         if txt is not None:
             new_txt, n_sub = _strip_startup_blocks_from_text(txt)
@@ -4208,13 +4841,13 @@ def uninstall_auto_startup(npp_mod=None, restore_lazy=False):
                 bak_target = (startup_py + u'.uninstall.bak') if (os.path.exists(st_bak) and not os.access(st_bak, os.W_OK)) else st_bak
                 try:
                     _atomic_write_text(bak_target, raw_b)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _log_exception('uninstall.write_backup', exc, npp_mod=npp_mod, path=bak_target)
                 try:
                     _atomic_write_text(startup_py, new_txt, encoding=(enc or 'utf-8'))
                     changed = True
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _log_exception('uninstall.write_startup_py', exc, npp_mod=npp_mod, path=startup_py)
 
     need_lazy = bool(restore_lazy and _cnf_needs_lazy_restore(cnf_path))
     lazy_restored = bool(need_lazy and _restore_cnf_startup_to_lazy(cnf_path))
@@ -4222,17 +4855,29 @@ def uninstall_auto_startup(npp_mod=None, restore_lazy=False):
     if lazy_restored:
         changed = True
 
+    _debug_log(
+        'INFO',
+        'uninstall.completed',
+        npp_mod=npp_mod,
+        changed=changed,
+        restore_lazy=restore_lazy,
+        lazy_restored=lazy_restored,
+        lazy_failed=lazy_failed,
+    )
     _emit_uninstall_feedback(npp_mod, changed, lazy_restored, lazy_failed=lazy_failed)
     return changed
 
 
 def _ensure_controller_instance(npp_mod):
     """모듈 리로드 시 구버전 좀비 컨트롤러를 정리하고 최신 싱글톤 인스턴스를 보장합니다."""
+    _resolve_npp_mod_optional(npp_mod)
     ctrl = getattr(npp_mod.notepad, '_messenger_theme_ctrl', None)
     migrated_state = None
     if ctrl is not None:
         # StubController(단위 테스트 더블)는 그대로 존중하고, reload(messenger_theme)로 구버전 클래스 인스턴스가 남은 경우만 안전 교체
         if getattr(ctrl, '__class__', type(ctrl)).__name__ == 'MessengerThemeController' and not isinstance(ctrl, MessengerThemeController):
+            old_ver = getattr(ctrl, '_schema_version', None)
+            _debug_log('INFO', 'ctrl.migrate_reload', npp_mod=npp_mod, old_schema=old_ver, new_schema=_CTRL_SCHEMA_VERSION)
             migrated_state = {
                 'styled_buffers': set(getattr(ctrl, '_styled_buffers', ())),
                 'styled_doc_ptrs': dict(getattr(ctrl, '_styled_doc_ptrs', {})),
@@ -4242,8 +4887,8 @@ def _ensure_controller_instance(npp_mod):
             try:
                 if getattr(ctrl, 'enabled', False):
                     ctrl.disable()
-            except Exception:
-                pass
+            except Exception as exc:
+                _log_exception('ctrl.migrate_disable_old', exc, npp_mod=npp_mod)
             # disable() 내부에서 예외가 발생하더라도 구 인스턴스의 모든 에디터·버퍼 콜백은 독립적으로 100% 해제하여 좀비 콜백을 차단
             ed_targets = list(getattr(ctrl, '_registered_ed_targets', ()))
             for ed_attr in ('editor', 'editor1', 'editor2'):
@@ -4280,8 +4925,8 @@ def _ensure_controller_instance(npp_mod):
                             events.append(getattr(notif, extra))
                     npp_mod.notepad.callback(ctrl.on_buffer_event, events)
                     ctrl._buffer_cb_registered = True
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _log_exception('ctrl.migrate_rebind_buffer_cb', exc, npp_mod=npp_mod)
         setattr(npp_mod.notepad, '_messenger_theme_ctrl', ctrl)
     return ctrl
 
@@ -4294,14 +4939,22 @@ def _get_or_create_controller():
 
 def enable_messenger_theme():
     """startup.py 자동 실행 시 호출되어 일반 텍스트(.txt) 탭 전용으로 사내메신저 테마를 활성화합니다."""
-    ctrl = _get_or_create_controller()
-    ctrl.enable(manual_on_current_tab=False)
+    try:
+        ctrl = _get_or_create_controller()
+        ctrl.enable(manual_on_current_tab=False)
+    except Exception as exc:
+        _log_exception('entry.enable_messenger_theme', exc, throttle_sec=0.0)
+        raise
 
 
 def toggle_messenger_theme():
     """메뉴에서 스크립트 수동 실행 시 호출되어 사내메신저 테마를 켜거나 끄고 최초 자동 실행 등록을 안내합니다."""
-    ctrl = _get_or_create_controller()
-    ctrl.toggle(prompt_startup=True)
+    try:
+        ctrl = _get_or_create_controller()
+        ctrl.toggle(prompt_startup=True)
+    except Exception as exc:
+        _log_exception('entry.toggle_messenger_theme', exc, throttle_sec=0.0)
+        raise
 
 
 if __name__ == '__main__':

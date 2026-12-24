@@ -1,15 +1,16 @@
-# Notepad++ 사내메신저 실시간 강조 테마 (`v2.4.1`)
+# Notepad++ 사내메신저 실시간 강조 테마 (`v2.4.2`)
 
 Notepad++ 편집창(Scintilla 5) 내부에서 별도 미리보기 창 없이 **실시간으로 사내메신저 강조 문법 5종**을 렌더링하고, 화면에서는 강조 기호와 필수 구분 공백을 숨기면서(`Ctrl+C` 복사 시에는 원본 기호 유지), 단축키(`Ctrl + Alt + 1 ~ 6`)로 감싸기·해제·교체·기호 제외 복사를 수행하는 PythonScript 플러그인 스크립트입니다.
 
-## 다운로드 (v2.4.1)
+## 다운로드 (v2.4.2)
 
-아래 링크 또는 [Releases (v2.4.1)](https://github.com/JeongDamin/npp-messenger-theme/releases/tag/v2.4.1) 페이지에서 바로 내려받을 수 있습니다.
+아래 링크 또는 [Releases (v2.4.2)](https://github.com/JeongDamin/npp-messenger-theme/releases/tag/v2.4.2) 페이지에서 바로 내려받을 수 있습니다.
 
-- **배포 압축 파일 (7개 `.py` 포함)**: [`messenger_shortcut_scripts.zip` 바로 다운로드](https://github.com/JeongDamin/npp-messenger-theme/raw/v2.4.1/messenger_shortcut_scripts.zip)
-- **1페이지 설치·단축키 요약표 PDF**: [`notepad_messenger_setup_guide.pdf` 바로 보기](./notepad_messenger_setup_guide.pdf) · [다운로드](https://github.com/JeongDamin/npp-messenger-theme/raw/v2.4.1/notepad_messenger_setup_guide.pdf)
+- **배포 압축 파일 (7개 `.py` 포함)**: [`messenger_shortcut_scripts.zip` 바로 다운로드](https://github.com/JeongDamin/npp-messenger-theme/raw/v2.4.2/messenger_shortcut_scripts.zip)
+- **단일 스크립트 빠른 덮어쓰기**: [`messenger_theme.py` 바로 다운로드](https://github.com/JeongDamin/npp-messenger-theme/raw/v2.4.2/scripts/messenger_theme.py)
+- **1페이지 설치·단축키 요약표 PDF**: [`notepad_messenger_setup_guide.pdf` 바로 보기](./notepad_messenger_setup_guide.pdf) · [다운로드](https://github.com/JeongDamin/npp-messenger-theme/raw/v2.4.2/notepad_messenger_setup_guide.pdf)
 
-> **v2.4.1 수정 사항**: PythonScript `2.0.0.0` 이하(및 `3.0.14` 이하)의 `notepad.messageBox`(`MessageBoxA`) 버그로 안내창 한글이 깨지던 문제를 Win32 `MessageBoxW`(UTF-16) 직접 호출 및 ANSI 폴백으로 해결했습니다.
+> **v2.4.2 추가 사항**: 사내 환경 디버깅을 위한 **실시간 UTF-8 롤링 진단 로거(`messenger_theme_debug.log`)** 및 콘솔 진단 명령(`open_debug_log()`, `dump_diagnostics()`, `set_debug_log()`), 그리고 구버전 `PythonScript 1.5.x` + 64비트 Notepad++ `8.3+` 조합의 `getTextRange` ABI 크래시 방지 가드를 추가했습니다. (`v2.4.1` 안내창 한글 깨짐 수정 포함)
 > 압축 파일 안의 7개 스크립트 원본은 [`scripts/`](./scripts) 폴더에서 바로 열람할 수 있습니다.
 
 ---
@@ -70,10 +71,32 @@ Notepad++ 편집창(Scintilla 5) 내부에서 별도 미리보기 창 없이 **�
 
 ---
 
+## 5. 사내 디버그 로그 확인 및 상세 추적 방법 (`v2.4.2+`)
+
+기본적으로 `DEBUG_LOG = True`가 켜져 있어 모든 예외 트레이스백과 주요 이벤트(테마 활성화/비활성화, 단축키 실행, 자동 등록, ABI 경고)가 아래 경로에 UTF-8로 자동 기록됩니다(1MB 초과 시 `.log.1` 자동 롤오버, 사내 문서 본문은 기본 비기록).
+
+- **기본 로그 파일 경로**: `%APPDATA%\Notepad++\plugins\Config\PythonScript\messenger_theme_debug.log` (포터블 버전은 `[Notepad++ 폴더]\plugins\Config\PythonScript\messenger_theme_debug.log`)
+- **Python Script → Show Console** 하단 입력창에서 바로 사용할 수 있는 진단 명령어:
+  ```python
+  # 1) 현재 환경·탭·컨트롤러 진단 스냅샷을 찍고 Notepad++ 새 탭으로 로그 파일 바로 열기
+  import messenger_theme as mt; mt.open_debug_log()
+
+  # 2) 매 커서 이동(UPDATEUI)·버퍼 이벤트까지 실시간 콘솔+파일 고빈도 추적 켜기
+  import messenger_theme as mt; mt.set_debug_log(enabled=True, verbose=True, echo_console=True)
+
+  # 3) 고빈도 추적 끄기 (기본 오류·주요 이벤트만 파일 기록)
+  import messenger_theme as mt; mt.set_debug_log(enabled=True, verbose=False, echo_console=False)
+
+  # 4) 기존 로그 파일 초기화
+  import messenger_theme as mt; mt.clear_debug_log()
+  ```
+
+---
+
 ## 파일 구성 및 무결성 (SHA-256)
 
 | 파일 | 크기 | SHA-256 |
 | :--- | ---: | :--- |
-| `messenger_shortcut_scripts.zip` | `50,939 bytes` | `e8133ee9ad4c22bdd083366e3d26bc46efc60637fc4c8bca2a51bbb1ff441417` |
+| `messenger_shortcut_scripts.zip` | `57,910 bytes` | `3540a3afbd5887e52eb88c06d5c4577febf3387d68824aacdea562e22f4d7f19` |
 | `notepad_messenger_setup_guide.pdf` | `98,727 bytes` | `4532238a61c4680a8732d259c26d1a069d754a07d192b561b446d0fce494fdad` |
-| `scripts/messenger_theme.py` | `197,721 bytes` | `36f9efd6df225333838fd196dfe91dede64d43aa6fc2f6d7bd986fad85b3b2e8` |
+| `scripts/messenger_theme.py` | `225,777 bytes` | `1990869b15ed993399dfde0ac995db77620dc8d2d4606a68b595d7a095c029e5` |
