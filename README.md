@@ -1,14 +1,15 @@
-# Notepad++ 사내메신저 실시간 강조 테마 (`v2.4`)
+# Notepad++ 사내메신저 실시간 강조 테마 (`v2.4.1`)
 
 Notepad++ 편집창(Scintilla 5) 내부에서 별도 미리보기 창 없이 **실시간으로 사내메신저 강조 문법 5종**을 렌더링하고, 화면에서는 강조 기호와 필수 구분 공백을 숨기면서(`Ctrl+C` 복사 시에는 원본 기호 유지), 단축키(`Ctrl + Alt + 1 ~ 6`)로 감싸기·해제·교체·기호 제외 복사를 수행하는 PythonScript 플러그인 스크립트입니다.
 
-## 다운로드 (v2.4)
+## 다운로드 (v2.4.1)
 
-아래 링크 또는 [Releases (v2.4)](https://github.com/JeongDamin/npp-messenger-theme/releases/tag/v2.4) 페이지에서 바로 내려받을 수 있습니다.
+아래 링크 또는 [Releases (v2.4.1)](https://github.com/JeongDamin/npp-messenger-theme/releases/tag/v2.4.1) 페이지에서 바로 내려받을 수 있습니다.
 
-- **배포 압축 파일 (7개 `.py` 포함)**: [`messenger_shortcut_scripts.zip` 바로 다운로드](https://github.com/JeongDamin/npp-messenger-theme/raw/v2.4/messenger_shortcut_scripts.zip)
-- **1페이지 설치·단축키 요약표 PDF**: [`notepad_messenger_setup_guide.pdf` 바로 보기](./notepad_messenger_setup_guide.pdf) · [다운로드](https://github.com/JeongDamin/npp-messenger-theme/raw/v2.4/notepad_messenger_setup_guide.pdf)
+- **배포 압축 파일 (7개 `.py` 포함)**: [`messenger_shortcut_scripts.zip` 바로 다운로드](https://github.com/JeongDamin/npp-messenger-theme/raw/v2.4.1/messenger_shortcut_scripts.zip)
+- **1페이지 설치·단축키 요약표 PDF**: [`notepad_messenger_setup_guide.pdf` 바로 보기](./notepad_messenger_setup_guide.pdf) · [다운로드](https://github.com/JeongDamin/npp-messenger-theme/raw/v2.4.1/notepad_messenger_setup_guide.pdf)
 
+> **v2.4.1 수정 사항**: PythonScript `2.0.0.0` 이하(및 `3.0.14` 이하)의 `notepad.messageBox`(`MessageBoxA`) 버그로 안내창 한글이 깨지던 문제를 Win32 `MessageBoxW`(UTF-16) 직접 호출 및 ANSI 폴백으로 해결했습니다.
 > 압축 파일 안의 7개 스크립트 원본은 [`scripts/`](./scripts) 폴더에서 바로 열람할 수 있습니다.
 
 ---
@@ -73,6 +74,6 @@ Notepad++ 편집창(Scintilla 5) 내부에서 별도 미리보기 창 없이 **�
 
 | 파일 | 크기 | SHA-256 |
 | :--- | ---: | :--- |
-| `messenger_shortcut_scripts.zip` | `49,049 bytes` | `b5d5c75d8b57798b66ebf205347bcd3e936372fb092569bc8a70e49acb1f46cf` |
+| `messenger_shortcut_scripts.zip` | `50,939 bytes` | `e8133ee9ad4c22bdd083366e3d26bc46efc60637fc4c8bca2a51bbb1ff441417` |
 | `notepad_messenger_setup_guide.pdf` | `98,727 bytes` | `4532238a61c4680a8732d259c26d1a069d754a07d192b561b446d0fce494fdad` |
-| `scripts/messenger_theme.py` | `190,909 bytes` | `82c7bfd9269289dea9d5220f2be0e1bb2daa99a266efc004d55056d0a2e9a0e4` |
+| `scripts/messenger_theme.py` | `197,721 bytes` | `36f9efd6df225333838fd196dfe91dede64d43aa6fc2f6d7bd986fad85b3b2e8` |

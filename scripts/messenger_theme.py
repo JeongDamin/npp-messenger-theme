@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Notepad++ 사내메신저 강조 양식 실시간 테마 스크립트 v2.4 (아키텍처·극한검증 통합 완결판)
+Notepad++ 사내메신저 강조 양식 실시간 테마 스크립트 v2.4.1 (아키텍처·극한검증 통합 완결판)
 =================================================================================
 지원 문법 및 단축키 함수 (충돌 없는 권장 단축키: 왼쪽 Ctrl + Alt + 1 ~ 6):
   1. (( 내용 ))   : 파란색 글씨 (앞뒤 공백 필수)             -> wrap_blue()          [Ctrl+Alt+1]
@@ -121,7 +121,7 @@ B_LF = b'\n'
 B_NBSP_UTF8 = b'\xc2\xa0'
 B_IDEO_SPACE_UTF8 = b'\xe3\x80\x80'
 B_IDEO_SPACE_CP949 = b'\xa1\xa1'
-_CTRL_SCHEMA_VERSION = (2, 4, 0)
+_CTRL_SCHEMA_VERSION = (2, 4, 1)
 B_STAR2 = b'**'
 B_LP2 = b'(('
 B_RP2 = b'))'
@@ -189,6 +189,187 @@ def _to_utf8_arg(val):
     if isinstance(val, bytes):
         return val.decode('utf-8', 'replace')
     return val
+
+
+_INT_TYPES = (int, type(1 << 64))
+
+
+def _to_unicode_text(val):
+    """Python 2/3 문자열·바이트 인자를 유니코드 텍스트(Py2 unicode / Py3 str)로 정규화합니다."""
+    if val is None:
+        return u''
+    if PY2:
+        if type(val).__name__ == 'unicode':
+            return val
+        if isinstance(val, bytes):
+            try:
+                return val.decode('utf-8')
+            except UnicodeDecodeError:
+                return _decode_ps_path(val)
+        return u'%s' % (val,)
+    if isinstance(val, bytes):
+        return val.decode('utf-8', 'replace')
+    return val if isinstance(val, str) else str(val)
+
+
+def _parse_ps_version(npp_mod):
+    """PythonScript 플러그인 버전 문자열(예: '2.0.0.0', '2.1.0.0')을 정수 튜플로 파싱합니다."""
+    try:
+        np = getattr(npp_mod, 'notepad', None)
+        fn = getattr(np, 'getPluginVersion', None)
+        if fn is None:
+            return None
+        raw = fn()
+        if isinstance(raw, bytes):
+            raw = raw.decode('ascii', 'ignore')
+        parts = []
+        for tok in str(raw).strip().split('.'):
+            m = re.match(r'^(\d+)', tok.strip())
+            if not m:
+                break
+            parts.append(int(m.group(1)))
+        return tuple(parts) if parts else None
+    except Exception:
+        return None
+
+
+def _ps_messagebox_uses_ansi(npp_mod):
+    """PythonScript의 notepad.messageBox가 ::MessageBoxA(ANSI/CP949)를 사용하는 구버전인지 판별합니다.
+
+    bruderstein/PythonScript는 v2.1.0.0 및 v3.0.15(이슈 #262)부터만 UTF-8 -> UTF-16
+    변환(::MessageBoxW)을 지원하며, v2.0.0.0 이하 및 v3.0.0~v3.0.14는 UTF-8 바이트를
+    시스템 ANSI 코드페이지(한국어 Windows CP949)로 해석하여 한글이 깨집니다.
+    """
+    ver = _parse_ps_version(npp_mod)
+    if ver is None:
+        return False
+    padded = ver + (0,) * max(0, 3 - len(ver))
+    major, minor, patch = padded[0], padded[1], padded[2]
+    if major < 2:
+        return True
+    if major == 2 and minor < 1:
+        return True
+    if major == 3 and minor == 0 and patch < 15:
+        return True
+    return False
+
+
+def _is_real_npp_module(npp_mod):
+    """단위 테스트용 목(mock) 객체가 아닌 실제 PythonScript Npp 런타임인지 판별합니다."""
+    if npp_mod is None:
+        return False
+    np = getattr(npp_mod, 'notepad', None)
+    if np is None:
+        return False
+    mod_name = getattr(type(np), '__module__', '')
+    if mod_name == 'Npp':
+        return True
+    return getattr(npp_mod, '__name__', '') == 'Npp' and hasattr(np, 'getPluginVersion')
+
+
+def _get_win32_owner_hwnd(npp_mod, user32=None, kernel32=None):
+    """Win32 MessageBoxW의 부모 창 핸들(Notepad++ HWND)을 안전하게 조회합니다."""
+    try:
+        np = getattr(npp_mod, 'notepad', None)
+        hwnd = getattr(np, 'hwnd', 0)
+        if not isinstance(hwnd, bool) and isinstance(hwnd, _INT_TYPES) and hwnd != 0:
+            return hwnd
+    except Exception:
+        pass
+    try:
+        import ctypes
+        if user32 is None:
+            win_dll = getattr(ctypes, 'WinDLL', None)
+            user32 = win_dll('user32') if win_dll is not None else getattr(getattr(ctypes, 'windll', None), 'user32', None)
+        if kernel32 is None:
+            win_dll = getattr(ctypes, 'WinDLL', None)
+            kernel32 = win_dll('kernel32') if win_dll is not None else getattr(getattr(ctypes, 'windll', None), 'kernel32', None)
+        if user32 is None or kernel32 is None:
+            return 0
+        get_fg = user32.GetForegroundWindow
+        get_fg.argtypes = []
+        get_fg.restype = ctypes.c_void_p
+        fg = get_fg()
+        if not fg:
+            return 0
+        pid = ctypes.c_ulong(0)
+        get_tid = user32.GetWindowThreadProcessId
+        get_tid.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+        get_tid.restype = ctypes.c_ulong
+        get_tid(fg, ctypes.byref(pid))
+        get_cur_pid = kernel32.GetCurrentProcessId
+        get_cur_pid.argtypes = []
+        get_cur_pid.restype = ctypes.c_ulong
+        if pid.value == get_cur_pid():
+            return fg
+    except Exception:
+        pass
+    return 0
+
+
+def _win32_messagebox_w(npp_mod, msg_u, title_u, flags=0):
+    """Windows에서 Win32 user32.MessageBoxW(UTF-16)를 직접 호출하여 로캘·플러그인 버전과 무관하게 한글을 표시합니다."""
+    try:
+        import ctypes
+        win_dll = getattr(ctypes, 'WinDLL', None)
+        user32 = win_dll('user32') if win_dll is not None else getattr(getattr(ctypes, 'windll', None), 'user32', None)
+        if user32 is None:
+            return None
+        kernel32 = win_dll('kernel32') if win_dll is not None else getattr(getattr(ctypes, 'windll', None), 'kernel32', None)
+        mb_w = user32.MessageBoxW
+        mb_w.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint]
+        mb_w.restype = ctypes.c_int
+        owner_hwnd = _get_win32_owner_hwnd(npp_mod, user32=user32, kernel32=kernel32)
+        u_flags = int(flags or 0)
+        res = int(mb_w(owner_hwnd, msg_u, title_u, u_flags))
+        if res == 0 and owner_hwnd:
+            res = int(mb_w(0, msg_u, title_u, u_flags))
+        if res == 0:
+            return None
+        return res
+    except Exception:
+        return None
+
+
+def _encode_ansi_arg(text_u):
+    """MessageBoxA 구버전 폴백용 시스템 ANSI(Windows mbcs / CP949) 바이트열로 변환합니다."""
+    if not PY2:
+        return text_u
+    enc = 'mbcs' if sys.platform.startswith('win') else 'cp949'
+    try:
+        codecs.lookup(enc)
+    except LookupError:
+        enc = 'cp949'
+    return text_u.encode(enc, 'replace')
+
+
+def _show_message_box(npp_mod, message, title, flags=0):
+    """PythonScript 전 버전(1.5/2.0/2.1/3.0)과 Windows 로캘에서 한글 깨짐 없이 안내창을 띄웁니다.
+
+    1순위: 실제 Windows Notepad++ 런타임에서는 Win32 user32.MessageBoxW(UTF-16)를 직접 호출합니다.
+           (ctypes.WinDLL 호출 시 GIL이 자동 해제되며, PythonScript 2.0.0.0의 MessageBoxA 버그(#262)와
+            영문 Windows 로캘 문제를 모두 원천 차단합니다.)
+    2순위: ctypes 미지원/실패 또는 테스트 목(mock) 환경에서는 notepad.messageBox로 폴백하되,
+           MessageBoxA 구버전(< 2.1.0 또는 3.0.0~3.0.14)이면 ANSI(mbcs/cp949)로,
+           신버전(2.1.0+ / 3.0.15+)이면 UTF-8로 인코딩해 전달합니다.
+    """
+    msg_u = _to_unicode_text(message)
+    title_u = _to_unicode_text(title)
+    if sys.platform.startswith('win') and _is_real_npp_module(npp_mod):
+        res = _win32_messagebox_w(npp_mod, msg_u, title_u, flags)
+        if res is not None:
+            return res
+    if PY2 and _ps_messagebox_uses_ansi(npp_mod):
+        return npp_mod.notepad.messageBox(
+            _encode_ansi_arg(msg_u),
+            _encode_ansi_arg(title_u),
+            flags,
+        )
+    return npp_mod.notepad.messageBox(
+        _to_utf8_arg(msg_u),
+        _to_utf8_arg(title_u),
+        flags,
+    )
 
 
 def _codepage_to_encoding(codepage):
@@ -1412,14 +1593,13 @@ def maybe_prompt_auto_startup(npp_mod):
         return
 
     mb = npp_mod.MESSAGEBOXFLAGS
-    ans = npp_mod.notepad.messageBox(
-        _to_utf8_arg(
-            u'Notepad++ 실행 시 사내메신저 강조 테마를 자동으로 켤까요?\n'
-            u'(나중에 해제: Python Script → Show Console에서 import messenger_theme; messenger_theme.uninstall_auto_startup(restore_lazy=True) 실행)\n\n'
-            u'- [예(Yes)]: startup.py와 PythonScriptStartup.cnf(ATSTARTUP)를 .bak 백업 후 자동 등록 (재시작 후 적용)\n'
-            u'- [아니오(No)]: 지금처럼 수동 실행만 사용 (.messenger_theme_no_prompt 생성, 다시 묻지 않음)'
-        ),
-        _to_utf8_arg(u'사내메신저 강조 테마 자동 실행 설정'),
+    ans = _show_message_box(
+        npp_mod,
+        u'Notepad++ 실행 시 사내메신저 강조 테마를 자동으로 켤까요?\n'
+        u'(나중에 해제: Python Script → Show Console에서 import messenger_theme; messenger_theme.uninstall_auto_startup(restore_lazy=True) 실행)\n\n'
+        u'- [예(Yes)]: startup.py와 PythonScriptStartup.cnf(ATSTARTUP)를 .bak 백업 후 자동 등록 (재시작 후 적용)\n'
+        u'- [아니오(No)]: 지금처럼 수동 실행만 사용 (.messenger_theme_no_prompt 생성, 다시 묻지 않음)',
+        u'사내메신저 강조 테마 자동 실행 설정',
         mb.YESNO,
     )
 
@@ -1477,13 +1657,12 @@ def maybe_prompt_auto_startup(npp_mod):
                 _atomic_write_text(cnf_path, u'SETTING/STARTUP/ATSTARTUP\n', encoding='utf-8')
         except Exception as exc:
             try:
-                npp_mod.notepad.messageBox(
-                    _to_utf8_arg(
-                        u'자동 실행 등록에 실패했습니다. 기존 설정 파일은 변경되지 않았습니다.\n'
-                        u'확인 사항: %s 폴더의 쓰기 권한, 기존 .bak 파일의 읽기 전용 속성, 설정 파일 인코딩을 점검해 주세요.\n'
-                        u'[확인(OK)]: 이 안내 창을 닫습니다.\n\n상세: %s' % (ps_cfg_dir, _safe_exc_unicode(exc))
-                    ),
-                    _to_utf8_arg(u'사내메신저 강조 테마 등록 실패'),
+                _show_message_box(
+                    npp_mod,
+                    u'자동 실행 등록에 실패했습니다. 기존 설정 파일은 변경되지 않았습니다.\n'
+                    u'확인 사항: %s 폴더의 쓰기 권한, 기존 .bak 파일의 읽기 전용 속성, 설정 파일 인코딩을 점검해 주세요.\n'
+                    u'[확인(OK)]: 이 안내 창을 닫습니다.\n\n상세: %s' % (ps_cfg_dir, _safe_exc_unicode(exc)),
+                    u'사내메신저 강조 테마 등록 실패',
                     0,
                 )
             except Exception:
@@ -3799,14 +3978,13 @@ def install_shortcut_scripts(target_dir=None, npp_mod=None):
     except (OSError, IOError) as exc:
         if npp_mod is not None and hasattr(npp_mod, 'notepad'):
             try:
-                npp_mod.notepad.messageBox(
-                    _to_utf8_arg(
-                        u'단축키용 미니 스크립트 생성에 실패했습니다.\n'
-                        u'대상 폴더: %s\n'
-                        u'해결 방법: 폴더 쓰기 권한을 확인하거나 기존 .bak 파일의 읽기 전용 속성을 해제한 뒤 다시 실행하세요.\n'
-                        u'[확인(OK)]: 이 안내 창을 닫습니다.\n\n상세: %s' % (target_dir, _safe_exc_unicode(exc))
-                    ),
-                    _to_utf8_arg(u'단축키 미니 스크립트 생성 실패'),
+                _show_message_box(
+                    npp_mod,
+                    u'단축키용 미니 스크립트 생성에 실패했습니다.\n'
+                    u'대상 폴더: %s\n'
+                    u'해결 방법: 폴더 쓰기 권한을 확인하거나 기존 .bak 파일의 읽기 전용 속성을 해제한 뒤 다시 실행하세요.\n'
+                    u'[확인(OK)]: 이 안내 창을 닫습니다.\n\n상세: %s' % (target_dir, _safe_exc_unicode(exc)),
+                    u'단축키 미니 스크립트 생성 실패',
                     0,
                 )
             except Exception:
@@ -3815,18 +3993,17 @@ def install_shortcut_scripts(target_dir=None, npp_mod=None):
 
     if npp_mod is not None and hasattr(npp_mod, 'notepad'):
         try:
-            npp_mod.notepad.messageBox(
-                _to_utf8_arg(
-                    u'단축키용 미니 스크립트 6종을 생성했습니다 (기존 파일 변경 시 .bak 백업 완료).\n'
-                    u'저장 경로: %s\n\n'
-                    u'다음 단계:\n'
-                    u'1. [플러그인(Plugins) → Python Script → Configuration...] 열기\n'
-                    u'2. User Scripts에서 msg_1_blue ~ msg_6_copy_plain 선택 후 [Menu items] 쪽 [Add] 클릭\n'
-                    u'   (하단 Initialisation이 LAZY면 ATSTARTUP으로 변경 후 OK 클릭)\n'
-                    u'3. Notepad++ 재시작 후 [설정(Settings) → 단축키 설정...(Shortcut Mapper...) → Plugin commands]에서 왼쪽 Ctrl+Alt+1~6 지정\n'
-                    u'[확인(OK)]: 이 안내 창을 닫습니다.' % target_dir
-                ),
-                _to_utf8_arg(u'단축키 미니 스크립트 생성 완료'),
+            _show_message_box(
+                npp_mod,
+                u'단축키용 미니 스크립트 6종을 생성했습니다 (기존 파일 변경 시 .bak 백업 완료).\n'
+                u'저장 경로: %s\n\n'
+                u'다음 단계:\n'
+                u'1. [플러그인(Plugins) → Python Script → Configuration...] 열기\n'
+                u'2. User Scripts에서 msg_1_blue ~ msg_6_copy_plain 선택 후 [Menu items] 쪽 [Add] 클릭\n'
+                u'   (하단 Initialisation이 LAZY면 ATSTARTUP으로 변경 후 OK 클릭)\n'
+                u'3. Notepad++ 재시작 후 [설정(Settings) → 단축키 설정...(Shortcut Mapper...) → Plugin commands]에서 왼쪽 Ctrl+Alt+1~6 지정\n'
+                u'[확인(OK)]: 이 안내 창을 닫습니다.' % target_dir,
+                u'단축키 미니 스크립트 생성 완료',
                 0,
             )
         except Exception:
