@@ -4,10 +4,10 @@ Notepad++ 편집창(Scintilla 5) 내부에서 별도 미리보기 창 없이 **�
 
 ## 다운로드 (v2.4)
 
-[Releases (v2.4)](https://github.com/JeongDamin/npp-messenger-theme/releases/tag/v2.4) 페이지 또는 아래 링크에서 바로 내려받을 수 있습니다.
+아래 링크 또는 [Releases (v2.4)](https://github.com/JeongDamin/npp-messenger-theme/releases/tag/v2.4) 페이지에서 바로 내려받을 수 있습니다.
 
-- **배포 압축 파일 (7개 `.py` 포함)**: [`messenger_shortcut_scripts.zip`](https://github.com/JeongDamin/npp-messenger-theme/releases/download/v2.4/messenger_shortcut_scripts.zip)
-- **1페이지 설치·단축키 요약표 PDF**: [`notepad_messenger_setup_guide.pdf`](https://github.com/JeongDamin/npp-messenger-theme/releases/download/v2.4/notepad_messenger_setup_guide.pdf)
+- **배포 압축 파일 (7개 `.py` 포함)**: [`messenger_shortcut_scripts.zip` 바로 다운로드](https://github.com/JeongDamin/npp-messenger-theme/raw/v2.4/messenger_shortcut_scripts.zip)
+- **1페이지 설치·단축키 요약표 PDF**: [`notepad_messenger_setup_guide.pdf` 바로 보기](./notepad_messenger_setup_guide.pdf) · [다운로드](https://github.com/JeongDamin/npp-messenger-theme/raw/v2.4/notepad_messenger_setup_guide.pdf)
 
 > 압축 파일 안의 7개 스크립트 원본은 [`scripts/`](./scripts) 폴더에서 바로 열람할 수 있습니다.
 
