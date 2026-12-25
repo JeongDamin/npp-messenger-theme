@@ -6,7 +6,7 @@
 //!   zero VC++ Redistributable, and zero MinGW DLLs so Windows 8/8.1/10/11, VDI, and Wine 8.0+ load cleanly).
 //! - `std::panic::catch_unwind` at every `extern "C"` / `extern "system"` FFI entry point.
 //! - Zero-panic re-entrancy via `thread_local!` `IN_DISPATCH` + `DEFERRED_QUEUE`.
-//! - Borrow-safe `SCI_GETRANGEPOINTER` (`with_range`) via `SciFnDirect` (`extern "C"`).
+//! - Borrow-safe `SCI_GETRANGEPOINTER` (`with_range`) via `SciFnDirect` (`extern "system"` / `__stdcall` on x86).
 //! - Pre-registered default `ShortcutKey`s (`왼쪽 Ctrl + Alt + 1 ~ 6`) + live `MessengerTheme.ini` hot-reload.
 
 use core::ffi::c_int;
@@ -191,7 +191,7 @@ pub mod imp {
     use std::collections::VecDeque;
     use std::panic::{catch_unwind, AssertUnwindSafe};
 
-    pub type SciFnDirect = extern "C" fn(ptr: isize, msg: u32, w_param: usize, l_param: isize) -> isize;
+    pub type SciFnDirect = extern "system" fn(ptr: isize, msg: u32, w_param: usize, l_param: isize) -> isize;
 
     #[link(name = "user32")]
     extern "system" {
@@ -747,7 +747,7 @@ pub mod imp {
                 (f, p)
             };
             let fn_ptr = if raw_fn != 0 && d_ptr != 0 {
-                // SAFETY: `SCI_GETDIRECTFUNCTION` returns `SciFnDirect` (`extern "C"`).
+                // SAFETY: `SCI_GETDIRECTFUNCTION` returns `SciFnDirect` (`extern "system"` / `__stdcall` on x86).
                 Some(unsafe { core::mem::transmute::<isize, SciFnDirect>(raw_fn) })
             } else {
                 None

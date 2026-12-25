@@ -215,7 +215,7 @@ mod qa_unit_tests {
     #[test]
     fn e2_communication_info_abi_and_version_sync() {
         assert_eq!(PLUGIN_VERSION, "4.2.0");
-        assert_eq!(MT_PLUGIN_VERSION_HEX, 0x0004_0201);
+        assert_eq!(MT_PLUGIN_VERSION_HEX, 0x0004_0202);
         #[cfg(target_pointer_width = "64")]
         assert_eq!(core::mem::size_of::<crate::win32_plugin::CommunicationInfo>(), 24);
         #[cfg(target_pointer_width = "32")]

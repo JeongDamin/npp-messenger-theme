@@ -592,7 +592,7 @@ pub const MT_IPC_RELOAD_CONFIG: i32 = 2;
 pub const MT_IPC_SET_ENABLED: i32 = 3;
 pub const MT_IPC_RUN_SHORTCUT: i32 = 4;
 pub const MT_IPC_GET_WARN_INDICATOR_ID: i32 = 5;
-pub const MT_PLUGIN_VERSION_HEX: u32 = 0x0004_0201;
+pub const MT_PLUGIN_VERSION_HEX: u32 = 0x0004_0202;
 
 pub const STATUSBAR_DOC_TYPE: usize = 0;
 
