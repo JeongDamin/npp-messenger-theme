@@ -1,0 +1,24 @@
+[package]
+name = "messenger_theme"
+version = "4.2.0"
+edition = "2021"
+description = "Zero-dependency Native Rust Notepad++ Plugin for Corporate Messenger Real-Time Formatting & Shortcuts"
+license = "MIT"
+
+[features]
+e2e-selftest = []
+
+[lib]
+name = "messenger_theme"
+crate-type = ["cdylib"]
+
+[[bin]]
+name = "diff_oracle"
+path = "src/bin/diff_oracle.rs"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+strip = true

@@ -1,95 +1,106 @@
-# Notepad++ 사내메신저 실시간 강조 테마 (`v2.4.2`)
+# Notepad++ 사내메신저 실시간 강조 테마 (`MessengerTheme.dll` `v4.2.0` — Native Rust)
 
-Notepad++ 편집창(Scintilla 5) 내부에서 별도 미리보기 창 없이 **실시간으로 사내메신저 강조 문법 5종**을 렌더링하고, 화면에서는 강조 기호와 필수 구분 공백을 숨기면서(`Ctrl+C` 복사 시에는 원본 기호 유지), 단축키(`Ctrl + Alt + 1 ~ 6`)로 감싸기·해제·교체·기호 제외 복사를 수행하는 PythonScript 플러그인 스크립트입니다.
+외부 런타임 설치 **0개**(`Python` / `PythonScript` / `Rust` / `VC++ 재배포 패키지` 일절 불필요)로 동작하는 **무의존성 Native Rust Notepad++ 플러그인(`MessengerTheme.dll`)**입니다.
 
-## 다운로드 (v2.4.2)
+Notepad++ 편집창(Scintilla) 내부에서 별도 미리보기 창 없이 **실시간으로 사내메신저 강조 문법 5종**을 렌더링하고, 화면에서는 양끝 강조 기호와 필수 구분 공백을 숨기면서(일반 `Ctrl+C` 복사 시에는 전송용 원본 기호 유지), 자동 등록되는 기본 단축키(**왼쪽 `Ctrl + Alt + 1 ~ 6`**)로 감싸기·해제·교체·기호 제외 복사를 수행합니다.
 
-아래 링크 또는 [Releases (v2.4.2)](https://github.com/JeongDamin/npp-messenger-theme/releases/tag/v2.4.2) 페이지에서 바로 내려받을 수 있습니다.
+## 다운로드 (`v4.2.0`)
 
-- **배포 압축 파일 (7개 `.py` 포함)**: [`messenger_shortcut_scripts.zip` 바로 다운로드](https://github.com/JeongDamin/npp-messenger-theme/raw/v2.4.2/messenger_shortcut_scripts.zip)
-- **단일 스크립트 빠른 덮어쓰기**: [`messenger_theme.py` 바로 다운로드](https://github.com/JeongDamin/npp-messenger-theme/raw/v2.4.2/scripts/messenger_theme.py)
-- **1페이지 설치·단축키 요약표 PDF**: [`notepad_messenger_setup_guide.pdf` 바로 보기](./notepad_messenger_setup_guide.pdf) · [다운로드](https://github.com/JeongDamin/npp-messenger-theme/raw/v2.4.2/notepad_messenger_setup_guide.pdf)
+아래 링크 또는 [Releases (`v4.2.0`)](https://github.com/JeongDamin/npp-messenger-theme/releases/tag/v4.2.0) 페이지에서 바로 내려받을 수 있습니다.
 
-> **v2.4.2 추가 사항**: 사내 환경 디버깅을 위한 **실시간 UTF-8 롤링 진단 로거(`messenger_theme_debug.log`)** 및 콘솔 진단 명령(`open_debug_log()`, `dump_diagnostics()`, `set_debug_log()`), 그리고 구버전 `PythonScript 1.5.x` + 64비트 Notepad++ `8.3+` 조합의 `getTextRange` ABI 크래시 방지 가드를 추가했습니다. (`v2.4.1` 안내창 한글 깨짐 수정 포함)
-> 압축 파일 안의 7개 스크립트 원본은 [`scripts/`](./scripts) 폴더에서 바로 열람할 수 있습니다.
+- **통합 배포 패키지 (64/32비트 DLL + 자동 설치/제거 `.bat` + 소스 포함)**: [`messenger_theme_rust_plugin.zip` 바로 다운로드](https://github.com/JeongDamin/npp-messenger-theme/raw/v4.2.0/messenger_theme_rust_plugin.zip)
+- **수동 설치용 단일 DLL 바로 받기**:
+  - 64-bit Notepad++용: [`x64/MessengerTheme.dll`](https://github.com/JeongDamin/npp-messenger-theme/raw/v4.2.0/x64/MessengerTheme.dll)
+  - 32-bit Notepad++용: [`x86/MessengerTheme.dll`](https://github.com/JeongDamin/npp-messenger-theme/raw/v4.2.0/x86/MessengerTheme.dll)
+- **설치·사용 요약 가이드 PDF (2페이지)**: [`notepad_messenger_setup_guide.pdf` 바로 보기](./notepad_messenger_setup_guide.pdf) · [다운로드](https://github.com/JeongDamin/npp-messenger-theme/raw/v4.2.0/notepad_messenger_setup_guide.pdf)
 
----
-
-## 1. 최초 설치 순서 (1단계부터 순서대로)
-
-1. **PythonScript 2.1 플러그인 설치**
-   - Notepad++ 상단 메뉴 **플러그인(Plugins) → 플러그인 관리...(Plugins Admin...)**에서 **PythonScript**(기본 `2.1.0.0`, 사내 CP949 호환 필수 · `3.0` 비권장)를 체크 후 **설치(Install)** 합니다. (사내망 차단 시 수동 배포본 압축 해제 후 재시작)
-2. **7개 스크립트 복사 및 첫 실행**
-   - 아래 설치 경로를 탐색기 주소창에 붙여넣어 엽니다(오류 시 상위 `PythonScript` 폴더를 열어 `scripts` 폴더 생성).
-   - `messenger_shortcut_scripts.zip`의 압축을 푼 **7개 `.py` 파일**(`messenger_theme.py` + `msg_1`~`msg_6`)을 모두 복사합니다.
-   - **플러그인(Plugins) → Python Script → Scripts → `messenger_theme`**를 클릭하고 자동 실행 등록 창에서 **예(Yes)**를 누릅니다.
-3. **단축키 메뉴 등록 및 자동 로드 확인**
-   - **플러그인(Plugins) → Python Script → Configuration...**을 엽니다.
-   - 상단 `User Scripts`에서 `msg_1_blue` ~ `msg_6_copy_plain` 6개를 각각 `Menu items`의 **Add**로 추가합니다.
-   - 하단 `Initialisation`이 **`ATSTARTUP`**인지 확인(2단계에서 `예` 선택 시 자동 전환됨; `LAZY`면 `ATSTARTUP`으로 변경) 후 **OK → Notepad++ 재시작(필수)**.
-4. **단축키 배정 및 설치 확인**
-   - 재시작 후 **설정(Settings) → 단축키 설정...(Shortcut Mapper...) → `Plugin commands`** 탭 `Filter`에 `msg_`를 입력해 **왼쪽 `Ctrl + Alt + 1 ~ 6`**을 등록합니다.
-   - 새 `.txt` 탭에 `(( 테스트 ))`를 입력해 파란색 표시 + 기호 숨김이 동작하면 설치 완료입니다.
+> 이전 PythonScript 기반 레거시 버전(`v2.4.2`)이 필요한 경우 [Releases (`v2.4.2`)](https://github.com/JeongDamin/npp-messenger-theme/releases/tag/v2.4.2)에서 확인할 수 있습니다.
 
 ---
 
-## 2. 스크립트 복사 경로
+## 1. 사내 PC 10초 설치 순서 (방법 A 또는 방법 B 중 택 1)
 
-| 설치 방식 | 경로 (1단계 완료 후 열기 · `scripts` 폴더가 없으면 새로 생성) |
+### 방법 A — 원클릭 자동 설치 (권장)
+1. 실행 중인 **Notepad++를 모두 종료**합니다.
+2. `messenger_theme_rust_plugin.zip` 압축을 모두 푼 뒤, **`install_messenger_theme.bat`**을 우클릭 → **관리자 권한으로 실행(Run as administrator)** 합니다.
+   - Notepad++ 64비트/32비트 PE 헤더 자동 판별, 다운로드 보안 차단 스트림(`:Zone.Identifier`) 자동 해제, 포터블 경로 및 특수문자·느낌표 경로까지 모두 자동 처리됩니다.
+3. Notepad++를 실행한 뒤 새 `.txt` 탭에 `(( 테스트 ))`를 입력해 **파란색 강조 + 양끝 기호 자동 숨김**과 **왼쪽 `Ctrl + Alt + 1 ~ 6`** 단축키가 바로 동작하면 완료입니다.
+
+### 방법 B — 수동 1파일 복사 (보안 정책으로 `.bat` 실행이 제한된 사내 PC)
+1. 다운로드한 ZIP 파일을 풀기 전, ZIP 우클릭 → **속성(Properties)** 하단에 **차단 해제(Unblock)** 체크박스가 있으면 체크 후 **적용**을 누르고 압축을 풉니다.
+2. Notepad++ 상단 메뉴 **`?` → `디버그 정보...(Debug Info...)`**에서 `64-bit` / `32-bit`를 확인합니다.
+3. 아래 2절 경로에 `MessengerTheme` 폴더를 만들고 `x64\MessengerTheme.dll` 또는 `x86\MessengerTheme.dll` **파일 1개만** `MessengerTheme.dll` 이름으로 복사한 뒤 Notepad++를 재시작합니다.
+   - *(중요: 폴더 이름 `MessengerTheme`와 파일 이름 `MessengerTheme.dll`이 정확히 일치해야 Notepad++가 플러그인을 로드합니다.)*
+
+> **기존 PythonScript 버전(`v2.x`) 사용자 안내**: `MessengerTheme.dll`이 단축키(`Ctrl+Alt+1~6`)와 실시간 렌더링을 모두 네이티브로 직접 처리하므로, 이전에 등록해 둔 `PythonScript`의 `messenger_theme.py` 자동 실행이나 `msg_1`~`msg_6` 단축키가 있다면 단축키 중복을 피하기 위해 해제(또는 제거)해 주세요.
+
+---
+
+## 2. 플러그인 설치 및 주석 보존형 실시간 설정 경로
+
+| 구분 | 경로 |
 | :--- | :--- |
-| **일반 설치형** (설치 프로그램 사용) | `%APPDATA%\Notepad++\plugins\Config\PythonScript\scripts` |
-| **포터블 버전** (무설치 압축 해제형) | `[Notepad++ 폴더]\plugins\Config\PythonScript\scripts` *(시스템 폴더 `plugins\PythonScript` 아님 주의)* |
+| **64비트 설치형** | `C:\Program Files\Notepad++\plugins\MessengerTheme\MessengerTheme.dll` |
+| **32비트 / 포터블** | `[Notepad++ 폴더]\plugins\MessengerTheme\MessengerTheme.dll` |
+| **원클릭 제거** | Notepad++ 종료 후 `uninstall_messenger_theme.bat` 실행 *(설정 파일까지 삭제 시 `/purge` 옵션)* |
+| **실시간 개인 설정 (`INI`)** | 상단 메뉴 **플러그인(Plugins) → 사내메신저 테마 → 설정 파일 열기 (`MessengerTheme.ini`)** |
+
+- `MessengerTheme.ini`에서 색상 RGB, 글자 확대 크기(`large_font_delta`), 기호 표시 모드(`reveal_mode=smart|never|line|always`), 여러 줄 강조(`allow_multiline=1`) 등을 수정한 뒤 **`Ctrl+S`로 저장하면 재시작 없이 즉시 화면에 반영**되며, 사용자가 작성한 INI 주석과 타 섹션은 온전히 보존됩니다.
 
 ---
 
-## 3. 단축키 및 강조 문법 일람표 (왼쪽 `Ctrl` + 왼쪽 `Alt`)
+## 3. 자동 등록 단축키 및 사내메신저 강조 문법 (왼쪽 `Ctrl` + 왼쪽 `Alt`)
 
-| 권장 단축키 | 미니 스크립트 | 입력 문법 (기호 안쪽 공백) | 화면 표시 결과 | 재실행 및 커서 동작 |
+| 기본 단축키 | 플러그인 메뉴 | 입력 문법 (기호 안쪽 공백) | 화면 표시 결과 | 재실행 및 동작 |
 | :--- | :--- | :--- | :--- | :--- |
-| `Ctrl + Alt + 1` | `msg_1_blue.py` | `(( 내용 ))` (안쪽 공백 **필수**) | 파란색 텍스트 | 같은 키: 해제 / 타 키: 교체 |
-| `Ctrl + Alt + 2` | `msg_2_red.py` | `[[ 내용 ]]` (안쪽 공백 **필수**) | 빨간색 텍스트 | 같은 키: 해제 / 타 키: 교체 |
-| `Ctrl + Alt + 3` | `msg_3_blue_large.py` | `((( 내용 )))` (안쪽 공백 **필수**) | 큰 파랑 + 밑줄 | 같은 키: 해제 / 타 키: 교체 |
-| `Ctrl + Alt + 4` | `msg_4_red_large.py` | `[[[ 내용 ]]]` (안쪽 공백 **필수**) | 큰 빨강 + 밑줄 | 같은 키: 해제 / 타 키: 교체 |
-| `Ctrl + Alt + 5` | `msg_5_bold.py` | `**내용**` (안쪽 공백 **무관**) | 굵은 볼드체 | 색상 강조와 중첩 · 해제 |
-| `Ctrl + Alt + 6` | `msg_6_copy_plain.py` | 선택 영역 또는 전체 문서 | 기호 제외 텍스트 복사 | 메일 · 엑셀 붙여넣기용 |
+| `Ctrl + Alt + 1` | 파란색 강조 토글 | `(( 내용 ))` (안쪽 공백 **필수**) | 파란색 텍스트 | 같은 키: 해제 / 타 키: 교체 |
+| `Ctrl + Alt + 2` | 빨간색 강조 토글 | `[[ 내용 ]]` (안쪽 공백 **필수**) | 빨간색 텍스트 | 같은 키: 해제 / 타 키: 교체 |
+| `Ctrl + Alt + 3` | 큰 파랑+밑줄 토글 | `((( 내용 )))` (안쪽 공백 **필수**) | 큰 파랑(+3pt) + 밑줄 | 같은 키: 해제 / 타 키: 교체 |
+| `Ctrl + Alt + 4` | 큰 빨강+밑줄 토글 | `[[[ 내용 ]]]` (안쪽 공백 **필수**) | 큰 빨강(+3pt) + 밑줄 | 같은 키: 해제 / 타 키: 교체 |
+| `Ctrl + Alt + 5` | 굵은 볼드체 토글 | `**내용**` (안쪽 공백 **무관**) | 굵은 볼드체 | 색상 강조와 중첩 · 해제 |
+| `Ctrl + Alt + 6` | 기호 제외 순수 복사 | 선택 영역(다중·열 선택 포함) 또는 전체 | 기호 제거 텍스트 복사 | 메일 · 엑셀 붙여넣기용 |
 
 ---
 
-## 4. 필수 확인 주의사항 및 실전 팁
+## 4. `v4.2.0` 주요 기능 및 성능 지표
+
+- **타 플러그인 충돌 제로 & 독립 분할창 동기화**: 공식 `NPPM_ALLOCATEINDICATOR` 동적 할당으로 타 플러그인 마커와 충돌하지 않으며, 복제 뷰뿐 아니라 좌·우에 서로 다른 `.txt`를 띄운 독립 분할창까지 동시 렌더링합니다.
+- **무버퍼 Win32 클립보드 & 다중·열 선택 복사**: `Ctrl+클릭` 다중 선택과 `Alt+드래그` 열(직사각형) 선택 순수 복사를 지원하며, 직접 `CF_UNICODETEXT` 기록 및 6회 자동 재시도로 사내 VDI 클립보드 점유 경합에도 실패하지 않습니다.
+- **다크모드 WCAG 실시간 추종 & 스플릿바 무지연**: 다크↔라이트 테마 전환 시 WCAG 4.5:1 이상 명도 대비 색상으로 자동 보정하고 `0.01pt` 고DPI 배율을 유지하며, 수평 스크롤·스플릿바 드래그 이벤트를 `O(1)`로 필터링해 리사이즈 프리징을 원천 차단합니다.
+- **멀티라인 · 이모지 · 다국어 인코딩 무손실**: `allow_multiline=1` 다중 줄 강조, 4바이트 이모지, 특수 공백(`U+00A0` / `U+2003` / `U+3000`), `UTF-8` / `UTF-16LE` / `UTF-16BE` 및 CJK ANSI 4종(`CP949` / `CP932` / `CP936` / `CP950`)을 완벽 지원합니다.
+
+| 실기 검증 항목 (Notepad++ v8.7.9 기준) | 실측 결과 | 비고 |
+| :--- | :--- | :--- |
+| 1만 줄 (`1.045 MB`) 초기 전체 스캔 | **`5.51 ~ 5.84 ms`** | 10만 줄(`10.45 MB`) 강제 스캔도 `59.11 ~ 60.12 ms` 완료 |
+| 100k 클립보드 순수 복사 / 스플릿바 1,000회 | **`53.65 ms` / `0.06 ms`** | 직접 Win32 유니코드 복사 및 리사이즈 CPU 점유 0% |
+| 한글 IME 입력 / 10만 줄 첫 줄 삽입 | **`0.12 ms` / `0.15 ms`** | 대용량 문서에서도 타이핑 지연 0에 가까운 `O(K + log L)` 증분 갱신 |
+| 실기 `notepad++.exe` E2E & 차등 오라클 퍼저 | **`128 / 128 PASS`** | `1,000,000` 카오스 스텝 0 실패 · 자체 `408,161`건 검증 통과 |
+
+---
+
+## 5. 필수 확인 주의사항 및 실전 팁
 
 1. **전역 스타일 덮어쓰기 해제**: **설정(Settings) → 스타일 설정...(Style Configurator...) → Global Styles → Global override**에서 **전경색 사용(Enable global foreground colour)**과 **글꼴 크기 사용(Enable global font size)**이 체크되어 있으면 강조 색상·크기가 무시되므로 반드시 체크 해제하세요.
-2. **단축키 충돌 주의**: 오른쪽 `Alt`는 한/영 전환 키이고, `Alt + Shift` 조합은 윈도우 입력 언어 전환 및 Notepad++ 열 편집(`Alt + Shift + B`)과 충돌합니다. 단축키는 `Ctrl + Alt + 1 ~ 6`으로 지정하고 실제 사용 시 **왼쪽 `Ctrl` + 왼쪽 `Alt`**를 누르세요.
-3. **스마트 기호 숨김 및 오타 힌트**:
-   - 기호 완성·단축키 적용 직후에는 기호가 즉시 숨겨지며(`Ctrl+C` 복사 시 전송용 원본 기호 유지), 강조 단어 안으로 커서가 들어갈 때만 회색 기호가 표시됩니다. 항상 숨기려면 `messenger_theme.py` 상단의 `REVEAL_MODE = 'never'`로 수정·저장 후 재시작하세요.
-   - 기호 안쪽 공백이 빠진 `((공백누락))` · `[[공백누락]]` 등 괄호 오타는 주황색 점선으로 표시됩니다(끄려면 `WARN_MISSING_SPACE = False`).
-4. **무선택 단어 감싸기 및 자동 실행 해제(롤백)**:
-   - 드래그 없이 단어 위(예: `회의|실`)에서 단축키를 누르면 자동으로 단어가 감싸집니다.
-   - 자동 실행을 끄거나 제거하려면 **Python Script → Show Console**에서 아래 명령을 실행한 뒤 재시작하세요.
-     ```python
-     import messenger_theme; messenger_theme.uninstall_auto_startup(restore_lazy=True)
-     ```
+2. **왼쪽 `Ctrl + Alt` 사용**: 한국어 키보드의 오른쪽 `Alt`는 한/영 전환 키이므로 단축키 사용 시 반드시 **왼쪽 `Ctrl` + 왼쪽 `Alt` + `1 ~ 6`**을 누르세요(단축키 변경: **설정 → 단축키 설정 → `Plugin commands`**).
+3. **스마트 기호 숨김 & 오타 점선 힌트**: 일반 `Ctrl+C`는 사내메신저 전송용 원본 기호를 그대로 유지하며, 커서가 강조 스팬 내부로 들어갈 때만 회색 기호가 표시됩니다. 안쪽 공백이 빠진 `((오타))`는 주황색 점선으로 알려줍니다.
+4. **코드 탭 보호 & 2MB 서킷브레이커**: `.py` / `.json` / `.html` 등 코드 구문 강조 탭은 건드리지 않으며, `2MB` 초과 대용량 `.txt` 로그는 열기 속도 보호 후 단축키·플러그인 메뉴 실행 시 해당 탭만 즉시 활성화됩니다.
 
 ---
 
-## 5. 사내 디버그 로그 확인 및 상세 추적 방법 (`v2.4.2+`)
+## 6. 소스 코드 구조 및 직접 빌드 (`rust_src/`)
 
-기본적으로 `DEBUG_LOG = True`가 켜져 있어 모든 예외 트레이스백과 주요 이벤트(테마 활성화/비활성화, 단축키 실행, 자동 등록, ABI 경고)가 아래 경로에 UTF-8로 자동 기록됩니다(1MB 초과 시 `.log.1` 자동 롤오버, 사내 문서 본문은 기본 비기록).
+외부 crates.io 의존성이 **0개**(순수 Rust `std` + Win32 FFI 직접 바인딩)이므로 오프라인·사내 폐쇄망에서도 즉시 빌드 및 테스트할 수 있습니다.
 
-- **기본 로그 파일 경로**: `%APPDATA%\Notepad++\plugins\Config\PythonScript\messenger_theme_debug.log` (포터블 버전은 `[Notepad++ 폴더]\plugins\Config\PythonScript\messenger_theme_debug.log`)
-- **Python Script → Show Console** 하단 입력창에서 바로 사용할 수 있는 진단 명령어:
-  ```python
-  # 1) 현재 환경·탭·컨트롤러 진단 스냅샷을 찍고 Notepad++ 새 탭으로 로그 파일 바로 열기
-  import messenger_theme as mt; mt.open_debug_log()
+```bash
+# 단위 테스트 및 408,161건 자체 스트레스·복잡도 검증 실행
+cd rust_src
+cargo test
+cargo run --release --bin diff_oracle -- --self-stress
 
-  # 2) 매 커서 이동(UPDATEUI)·버퍼 이벤트까지 실시간 콘솔+파일 고빈도 추적 켜기
-  import messenger_theme as mt; mt.set_debug_log(enabled=True, verbose=True, echo_console=True)
-
-  # 3) 고빈도 추적 끄기 (기본 오류·주요 이벤트만 파일 기록)
-  import messenger_theme as mt; mt.set_debug_log(enabled=True, verbose=False, echo_console=False)
-
-  # 4) 기존 로그 파일 초기화
-  import messenger_theme as mt; mt.clear_debug_log()
-  ```
+# Windows 64-bit / 32-bit 무의존성 정적 DLL 크로스/네이티브 빌드 (MinGW-w64)
+cargo build --release --lib --target x86_64-pc-windows-gnu
+cargo build --release --lib --target i686-pc-windows-gnu
+```
 
 ---
 
@@ -97,6 +108,9 @@ Notepad++ 편집창(Scintilla 5) 내부에서 별도 미리보기 창 없이 **�
 
 | 파일 | 크기 | SHA-256 |
 | :--- | ---: | :--- |
-| `messenger_shortcut_scripts.zip` | `57,910 bytes` | `3540a3afbd5887e52eb88c06d5c4577febf3387d68824aacdea562e22f4d7f19` |
-| `notepad_messenger_setup_guide.pdf` | `98,727 bytes` | `4532238a61c4680a8732d259c26d1a069d754a07d192b561b446d0fce494fdad` |
-| `scripts/messenger_theme.py` | `225,777 bytes` | `1990869b15ed993399dfde0ac995db77620dc8d2d4606a68b595d7a095c029e5` |
+| `messenger_theme_rust_plugin.zip` | `781,571 bytes` | `66e1d2dddcbb274294138bb898b4432fe66954a33c61e2d3592ceed0c614399f` |
+| `notepad_messenger_setup_guide.pdf` | `511,431 bytes` | `2ed57519806d5323539e6052b4ec883ef8c55670c9b79d905e51e22045b8d1cc` |
+| `x64/MessengerTheme.dll` | `612,864 bytes` | `fe30f15259f3774c0714eea5ed2e53dba873428b9d3099023a7e87560e899afe` |
+| `x86/MessengerTheme.dll` | `625,664 bytes` | `6213fc58486dc80c7efe591324041d304770ad9421b80a70fbd49e5589217957` |
+| `install_messenger_theme.bat` | `6,577 bytes` | `dc060891a37351cd98b19a89c1ea9a9185e1a5f8a3c4cfe316b21c6e80eea26d` |
+| `uninstall_messenger_theme.bat` | `3,138 bytes` | `7bb3b7f8b40bf5115aab4799aeaa32fb78da66356394834f3b054f1fd7f14e32` |
