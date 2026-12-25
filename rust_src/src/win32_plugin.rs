@@ -1329,22 +1329,28 @@ pub mod imp {
                 return;
             }
             if self.npp.npp_handle != 0 {
-                let mut alloc_id: i32 = -1;
-                // SAFETY: Official Notepad++ `NPPM_ALLOCATEINDICATOR(1, &mut alloc_id)` protocol.
-                let ok = unsafe {
-                    SendMessageW(
-                        self.npp.npp_handle,
-                        NPPM_ALLOCATEINDICATOR,
-                        1,
-                        (&mut alloc_id as *mut i32) as isize,
-                    )
-                };
-                if ok != 0 && (0..=35).contains(&alloc_id) {
-                    let id = alloc_id as usize;
-                    self.allocated_indic_id = Some(id);
-                    self.ctrl.warn_indic_id = id;
-                    ACTIVE_WARN_INDIC_ID.set(id);
-                    return;
+                // SAFETY: `NPPM_GETNPPVERSION(0, 0)` returns `HIWORD = major`, `LOWORD = minor` (safe since N++ v4.x).
+                // Only invoke `NPPM_ALLOCATEINDICATOR` (`NPPMSG + 113`) on Notepad++ v8+ to stay 100% safe on v7.3.2+.
+                let npp_ver = unsafe { SendMessageW(self.npp.npp_handle, NPPM_GETNPPVERSION, 0, 0) } as u32;
+                let npp_major = (npp_ver >> 16) & 0xFFFF;
+                if npp_major >= 8 {
+                    let mut alloc_id: i32 = -1;
+                    // SAFETY: Official Notepad++ `NPPM_ALLOCATEINDICATOR(1, &mut alloc_id)` protocol.
+                    let ok = unsafe {
+                        SendMessageW(
+                            self.npp.npp_handle,
+                            NPPM_ALLOCATEINDICATOR,
+                            1,
+                            (&mut alloc_id as *mut i32) as isize,
+                        )
+                    };
+                    if ok != 0 && (0..=35).contains(&alloc_id) {
+                        let id = alloc_id as usize;
+                        self.allocated_indic_id = Some(id);
+                        self.ctrl.warn_indic_id = id;
+                        ACTIVE_WARN_INDIC_ID.set(id);
+                        return;
+                    }
                 }
             }
             self.ctrl.warn_indic_id = INDIC_SPACE_WARN_DEFAULT;
@@ -1408,26 +1414,29 @@ pub mod imp {
             if self.npp.npp_handle == 0 {
                 return None;
             }
-            // SAFETY: Two-step `NPPM_GETPLUGINSCONFIGDIR` protocol from `Notepad_plus_msgs.h`.
-            unsafe {
-                let len = SendMessageW(self.npp.npp_handle, NPPM_GETPLUGINSCONFIGDIR, 0, 0);
-                if len <= 0 || len > 32_768 {
-                    return None;
+            // SAFETY: Always pass a valid non-NULL UTF-16 buffer to `NPPM_GETPLUGINSCONFIGDIR`.
+            // Legacy Notepad++ (e.g. v7.3.2) executes `lstrcpy((wchar_t*)lParam, ...)` without checking
+            // `lParam != 0` when `wParam == 0`, which triggers a NULL-write Access Violation (`Unknown exception`)
+            // if queried with `(0, 0)`. A 4096-unit buffer (with 32768-unit retry) works across v4.x..v8.x+.
+            for &cap in &[4096usize, 32_768usize] {
+                let mut buf = vec![0u16; cap];
+                let ok = unsafe {
+                    SendMessageW(
+                        self.npp.npp_handle,
+                        NPPM_GETPLUGINSCONFIGDIR,
+                        buf.len(),
+                        buf.as_mut_ptr() as isize,
+                    )
+                };
+                if ok != 0 {
+                    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+                    if end > 0 {
+                        buf.truncate(end);
+                        return Some(buf);
+                    }
                 }
-                let mut buf = vec![0u16; (len as usize) + 1];
-                let ok = SendMessageW(
-                    self.npp.npp_handle,
-                    NPPM_GETPLUGINSCONFIGDIR,
-                    buf.len(),
-                    buf.as_mut_ptr() as isize,
-                );
-                if ok == 0 {
-                    return None;
-                }
-                let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-                buf.truncate(end);
-                Some(buf)
             }
+            None
         }
 
         pub fn load_or_create_ini(&mut self) {
@@ -2034,25 +2043,33 @@ pub mod imp {
             return;
         }
         let _ = catch_unwind(AssertUnwindSafe(|| {
-            // SAFETY: Notepad++ / Scintilla passes a valid non-null `SCNotification*` for the duration of `beNotified`.
-            let notif = unsafe { *notify_code };
-            let code = notif.nmhdr.code;
+            // SAFETY: Read only the leading `SciNotifyHeader` (`nmhdr`) first so legacy Notepad++ / Scintilla 3.x
+            // builds with smaller `SCNotification` structs never read past the caller's struct boundary.
+            let nmhdr = unsafe { core::ptr::addr_of!((*notify_code).nmhdr).read() };
+            let code = nmhdr.code;
 
             // Always capture `SCN_MODIFIED` text insertions/deletions even during re-entrant `SCI_REPLACETARGET`!
             if code == SCN_MODIFIED {
-                let mt = notif.modification_type;
+                // SAFETY: `SCN_MODIFIED` originates from Scintilla with valid `modification_type`/`position`/`length`.
+                let (mt, raw_pos, raw_len) = unsafe {
+                    (
+                        core::ptr::addr_of!((*notify_code).modification_type).read(),
+                        core::ptr::addr_of!((*notify_code).position).read(),
+                        core::ptr::addr_of!((*notify_code).length).read(),
+                    )
+                };
                 let is_ins = (mt & SC_MOD_INSERTTEXT) != 0;
                 let is_del = (mt & SC_MOD_DELETETEXT) != 0;
-                if (is_ins || is_del) && notif.position >= 0 && notif.length >= 0 {
-                    let pos = notif.position as usize;
-                    let len = notif.length as usize;
+                if (is_ins || is_del) && raw_pos >= 0 && raw_len >= 0 {
+                    let pos = raw_pos as usize;
+                    let len = raw_len as usize;
                     let (old_len, new_len) = if is_ins { (0, len) } else { (len, 0) };
                     if IN_DISPATCH.get() {
                         DEFERRED_QUEUE.with(|q| {
                             let mut qb = q.borrow_mut();
                             if qb.len() < MAX_DEFERRED_MOD_EVENTS {
                                 qb.push_back(DeferredEvent::ScnModified {
-                                    hwnd_from: notif.nmhdr.hwnd_from,
+                                    hwnd_from: nmhdr.hwnd_from,
                                     pos,
                                     old_len,
                                     new_len,
@@ -2065,7 +2082,7 @@ pub mod imp {
                     }
                     with_host_reentrant_safe(|host| {
                         let slot = host
-                            .slot_from_hwnd(notif.nmhdr.hwnd_from)
+                            .slot_from_hwnd(nmhdr.hwnd_from)
                             .unwrap_or_else(|| host.active_view_slot());
                         let dptr = host.views[slot as usize].doc_pointer();
                         let key = host.resolve_key_for_slot(slot, dptr);
@@ -2081,7 +2098,7 @@ pub mod imp {
                         let mut qb = q.borrow_mut();
                         if qb.len() < 32 {
                             qb.push_back(DeferredEvent::ScnSync {
-                                hwnd_from: notif.nmhdr.hwnd_from,
+                                hwnd_from: nmhdr.hwnd_from,
                                 force: false,
                             });
                         }
@@ -2120,7 +2137,7 @@ pub mod imp {
                 }
                 NPPN_FILECLOSED => {
                     host.invalidate_fname_cache();
-                    let closed_bid = notif.nmhdr.id_from;
+                    let closed_bid = nmhdr.id_from;
                     for sb in &mut host.slot_last_buf {
                         if sb.0 == closed_bid {
                             *sb = (0, 0);
@@ -2130,7 +2147,7 @@ pub mod imp {
                 }
                 NPPN_FILESAVED => {
                     host.invalidate_fname_cache();
-                    let saved_bid = notif.nmhdr.id_from;
+                    let saved_bid = nmhdr.id_from;
                     // Live hot-reload when `MessengerTheme.ini` itself is saved in Notepad++!
                     if let (Some(saved_w), Some(cfg_w)) =
                         (host.full_path_wide_from_buffer_id(saved_bid), host.config_path_w.clone())
@@ -2181,8 +2198,10 @@ pub mod imp {
                 }
                 SCN_UPDATEUI => {
                     const RELEVANT_UI_MASK: i32 = SC_UPDATE_CONTENT | SC_UPDATE_SELECTION | SC_UPDATE_V_SCROLL;
-                    if (notif.updated & RELEVANT_UI_MASK) == 0 {
-                        if let Some(slot) = host.slot_from_hwnd(notif.nmhdr.hwnd_from) {
+                    // SAFETY: `SCN_UPDATEUI` originates from Scintilla with a valid `updated` bitmask.
+                    let updated = unsafe { core::ptr::addr_of!((*notify_code).updated).read() };
+                    if (updated & RELEVANT_UI_MASK) == 0 {
+                        if let Some(slot) = host.slot_from_hwnd(nmhdr.hwnd_from) {
                             let view = host.views[slot as usize];
                             let dptr = view.doc_pointer();
                             let dlen = view.doc_len();
@@ -2192,10 +2211,10 @@ pub mod imp {
                             }
                         }
                     }
-                    host.sync_for_hwnd(notif.nmhdr.hwnd_from, false);
+                    host.sync_for_hwnd(nmhdr.hwnd_from, false);
                 }
                 SCN_STYLENEEDED => {
-                    host.sync_for_hwnd(notif.nmhdr.hwnd_from, false);
+                    host.sync_for_hwnd(nmhdr.hwnd_from, false);
                 }
                 _ => {}
             });

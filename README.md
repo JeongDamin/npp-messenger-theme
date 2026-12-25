@@ -1,19 +1,20 @@
-# Notepad++ 사내메신저 실시간 강조 테마 (`MessengerTheme.dll` `v4.2.0` — Native Rust)
+# Notepad++ 사내메신저 실시간 강조 테마 (`MessengerTheme.dll` `v4.2.1` — Native Rust)
 
 외부 런타임 설치 **0개**(`Python` / `PythonScript` / `Rust` / `VC++ 재배포 패키지` 일절 불필요)로 동작하는 **무의존성 Native Rust Notepad++ 플러그인(`MessengerTheme.dll`)**입니다.
 
 Notepad++ 편집창(Scintilla) 내부에서 별도 미리보기 창 없이 **실시간으로 사내메신저 강조 문법 5종**을 렌더링하고, 화면에서는 양끝 강조 기호와 필수 구분 공백을 숨기면서(일반 `Ctrl+C` 복사 시에는 전송용 원본 기호 유지), 자동 등록되는 기본 단축키(**왼쪽 `Ctrl + Alt + 1 ~ 6`**)로 감싸기·해제·교체·기호 제외 복사를 수행합니다.
 
-## 다운로드 (`v4.2.0`)
+## 다운로드 (`v4.2.1`)
 
-아래 링크 또는 [Releases (`v4.2.0`)](https://github.com/JeongDamin/npp-messenger-theme/releases/tag/v4.2.0) 페이지에서 바로 내려받을 수 있습니다.
+아래 링크 또는 [Releases (`v4.2.1`)](https://github.com/JeongDamin/npp-messenger-theme/releases/tag/v4.2.1) 페이지에서 바로 내려받을 수 있습니다.
 
-- **통합 배포 패키지 (64/32비트 DLL + 자동 설치/제거 `.bat` + 소스 포함)**: [`messenger_theme_rust_plugin.zip` 바로 다운로드](https://github.com/JeongDamin/npp-messenger-theme/raw/v4.2.0/messenger_theme_rust_plugin.zip)
+- **통합 배포 패키지 (64/32비트 DLL + 자동 설치/제거 `.bat` + 소스 포함)**: [`messenger_theme_rust_plugin.zip` 바로 다운로드](https://github.com/JeongDamin/npp-messenger-theme/raw/v4.2.1/messenger_theme_rust_plugin.zip)
 - **수동 설치용 단일 DLL 바로 받기**:
-  - 64-bit Notepad++용: [`x64/MessengerTheme.dll`](https://github.com/JeongDamin/npp-messenger-theme/raw/v4.2.0/x64/MessengerTheme.dll)
-  - 32-bit Notepad++용: [`x86/MessengerTheme.dll`](https://github.com/JeongDamin/npp-messenger-theme/raw/v4.2.0/x86/MessengerTheme.dll)
-- **설치·사용 요약 가이드 PDF (2페이지)**: [`notepad_messenger_setup_guide.pdf` 바로 보기](./notepad_messenger_setup_guide.pdf) · [다운로드](https://github.com/JeongDamin/npp-messenger-theme/raw/v4.2.0/notepad_messenger_setup_guide.pdf)
+  - 64-bit Notepad++용: [`x64/MessengerTheme.dll`](https://github.com/JeongDamin/npp-messenger-theme/raw/v4.2.1/x64/MessengerTheme.dll)
+  - 32-bit Notepad++용: [`x86/MessengerTheme.dll`](https://github.com/JeongDamin/npp-messenger-theme/raw/v4.2.1/x86/MessengerTheme.dll)
+- **설치·사용 요약 가이드 PDF (2페이지)**: [`notepad_messenger_setup_guide.pdf` 바로 보기](./notepad_messenger_setup_guide.pdf) · [다운로드](https://github.com/JeongDamin/npp-messenger-theme/raw/v4.2.1/notepad_messenger_setup_guide.pdf)
 
+> **`v4.2.1` 업데이트**: 구버전 사내 Notepad++(`v7.3.2` 등 Scintilla 3.x / `v7.x` 계열)에서의 `NPPM_GETPLUGINSCONFIGDIR` NULL 버퍼 크래시(`Unknown exception`) 방지, `SCNotification` 구조체 경계 안전 읽기(`addr_of!`), `NPPM_ALLOCATEINDICATOR` 버전 게이팅(`v8+`)을 적용해 구형 사내 PC부터 최신 Notepad++ `v8.7.9+`까지 완벽 호환됩니다.
 > 이전 PythonScript 기반 레거시 버전(`v2.4.2`)이 필요한 경우 [Releases (`v2.4.2`)](https://github.com/JeongDamin/npp-messenger-theme/releases/tag/v2.4.2)에서 확인할 수 있습니다.
 
 ---
@@ -62,8 +63,9 @@ Notepad++ 편집창(Scintilla) 내부에서 별도 미리보기 창 없이 **실
 
 ---
 
-## 4. `v4.2.0` 주요 기능 및 성능 지표
+## 4. `v4.2.1` 주요 기능 및 성능 지표
 
+- **구버전 Notepad++ (`v7.3.2+`) ~ 최신 `v8.7.9+` 전 버전 호환**: `NPPM_GETPLUGINSCONFIGDIR` 비-NULL 고정 버퍼 호출, `SCNotification` 부분 필드 안전 읽기(`addr_of!`), `NPPM_GETNPPVERSION` 기반 `v8+` 인디케이터 할당 게이팅으로 구형 사내 배포본에서의 `Unknown exception` 크래시를 원천 차단합니다.
 - **타 플러그인 충돌 제로 & 독립 분할창 동기화**: 공식 `NPPM_ALLOCATEINDICATOR` 동적 할당으로 타 플러그인 마커와 충돌하지 않으며, 복제 뷰뿐 아니라 좌·우에 서로 다른 `.txt`를 띄운 독립 분할창까지 동시 렌더링합니다.
 - **무버퍼 Win32 클립보드 & 다중·열 선택 복사**: `Ctrl+클릭` 다중 선택과 `Alt+드래그` 열(직사각형) 선택 순수 복사를 지원하며, 직접 `CF_UNICODETEXT` 기록 및 6회 자동 재시도로 사내 VDI 클립보드 점유 경합에도 실패하지 않습니다.
 - **다크모드 WCAG 실시간 추종 & 스플릿바 무지연**: 다크↔라이트 테마 전환 시 WCAG 4.5:1 이상 명도 대비 색상으로 자동 보정하고 `0.01pt` 고DPI 배율을 유지하며, 수평 스크롤·스플릿바 드래그 이벤트를 `O(1)`로 필터링해 리사이즈 프리징을 원천 차단합니다.
@@ -108,9 +110,9 @@ cargo build --release --lib --target i686-pc-windows-gnu
 
 | 파일 | 크기 | SHA-256 |
 | :--- | ---: | :--- |
-| `messenger_theme_rust_plugin.zip` | `781,571 bytes` | `66e1d2dddcbb274294138bb898b4432fe66954a33c61e2d3592ceed0c614399f` |
+| `messenger_theme_rust_plugin.zip` | `782,482 bytes` | `4bcb2447ab076a418e06c6d3e791a1b39024ab8421425719a828fcf002dab749` |
 | `notepad_messenger_setup_guide.pdf` | `511,431 bytes` | `2ed57519806d5323539e6052b4ec883ef8c55670c9b79d905e51e22045b8d1cc` |
-| `x64/MessengerTheme.dll` | `612,864 bytes` | `fe30f15259f3774c0714eea5ed2e53dba873428b9d3099023a7e87560e899afe` |
-| `x86/MessengerTheme.dll` | `625,664 bytes` | `6213fc58486dc80c7efe591324041d304770ad9421b80a70fbd49e5589217957` |
-| `install_messenger_theme.bat` | `6,577 bytes` | `dc060891a37351cd98b19a89c1ea9a9185e1a5f8a3c4cfe316b21c6e80eea26d` |
+| `x64/MessengerTheme.dll` | `613,376 bytes` | `af90220c4b6dfa315e15b849c0f07292bf2df76e8dfa6cb20ddb855bc45e713b` |
+| `x86/MessengerTheme.dll` | `625,152 bytes` | `7dce97a11034deb810787590065ee965d38b35f300dff8921f6784fd2b539712` |
+| `install_messenger_theme.bat` | `6,577 bytes` | `dda8069b8ac87389944c495d4295d006bbecb60ed9530b9919caaa1cfb63e4b2` |
 | `uninstall_messenger_theme.bat` | `3,138 bytes` | `7bb3b7f8b40bf5115aab4799aeaa32fb78da66356394834f3b054f1fd7f14e32` |
