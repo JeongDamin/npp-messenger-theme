@@ -25,7 +25,7 @@ goto :parse_args
 :args_done
 
 echo ============================================================================
-echo  [Notepad++ 사내메신저 실시간 강조 테마 v4.2.3 - 무의존성 Native Rust 플러그인]
+echo  [Notepad++ 사내메신저 실시간 강조 테마 v4.2.4 - 무의존성 Native Rust 플러그인]
 echo ============================================================================
 echo.
 
@@ -59,9 +59,9 @@ if "%SILENT%"=="1" (
     popd >nul 2>&1
     exit /b 2
 )
-echo [안내] 기본 경로에서 Notepad++를 찾지 못했습니다 (포터블 버전 등).
+echo [안내] 기본 설치 경로에서 Notepad++를 찾지 못했습니다 (다운로드/포터블 폴더 등).
 set "USER_NPP="
-set /p "USER_NPP=notepad++.exe가 있는 폴더 경로를 입력하세요: "
+set /p "USER_NPP=notepad++.exe가 들어 있는 폴더 경로를 붙여넣고 Enter를 누르세요: "
 if defined USER_NPP set "USER_NPP=%USER_NPP:"=%"
 :strip_user_bs
 if not defined USER_NPP goto :check_user_dir
@@ -84,7 +84,7 @@ if not defined ALT_NPP goto :after_alt_notice
 echo [안내] 다른 Notepad++ 설치 경로도 함께 감지되었습니다 (포터블/설치형 공존):
 echo        - 현재 설치 대상: %NPP_DIR%
 echo        - 추가 감지 경로: %ALT_NPP%
-echo        (추가 경로에도 설치하려면: install_messenger_theme.bat "%ALT_NPP%")
+echo        (포터블 폴더에 설치하려면 해당 포터블 폴더 안에 압축을 풀거나 경로를 인자로 넘기세요.)
 echo.
 :after_alt_notice
 
@@ -104,7 +104,7 @@ if not errorlevel 1 set "ARCH=x86"
 if "%ARCH%"=="x86" goto :arch_done
 
 echo [경고] PowerShell/certutil 실행이 제한되어 PE 헤더 자동 판별을 생략하고 경로/OS 기준으로 추정합니다.
-echo        (포터블 32-bit 사용 시 Notepad++ [? -^> 디버그 정보...]에서 비트를 확인해 주세요.)
+echo        (64비트 Windows에서 32비트 포터블 Notepad++를 쓰시는 경우 반드시 x86\MessengerTheme.dll을 사용해야 합니다!)
 echo "%NPP_DIR%" | find /I "(x86)" >nul
 if not errorlevel 1 (
     set "ARCH=x86"
@@ -129,10 +129,24 @@ popd >nul 2>&1
 exit /b 3
 :src_ok
 
+:: AppData\Roaming\Notepad++\plugins 에 구버전 중복 DLL이 남아 있으면 v7.3.2 등이 우선 로드하므로 자동 정리
+if defined APPDATA (
+    if exist "%APPDATA%\Notepad++\plugins\MessengerTheme.dll" (
+        echo [정리] AppData 내 구버전 중복 DLL 제거: "%APPDATA%\Notepad++\plugins\MessengerTheme.dll"
+        del /F /Q "%APPDATA%\Notepad++\plugins\MessengerTheme.dll" >nul 2>&1
+    )
+    if exist "%APPDATA%\Notepad++\plugins\MessengerTheme\MessengerTheme.dll" (
+        echo [정리] AppData 내 구버전 중복 DLL 제거: "%APPDATA%\Notepad++\plugins\MessengerTheme\MessengerTheme.dll"
+        del /F /Q "%APPDATA%\Notepad++\plugins\MessengerTheme\MessengerTheme.dll" >nul 2>&1
+        rmdir "%APPDATA%\Notepad++\plugins\MessengerTheme" >nul 2>&1
+    )
+)
+
 set "LEGACY_FLAT=0"
 if exist "%NPP_DIR%\plugins\mimeTools.dll" set "LEGACY_FLAT=1"
 if exist "%NPP_DIR%\plugins\NppConverter.dll" set "LEGACY_FLAT=1"
 if exist "%NPP_DIR%\plugins\NppExport.dll" set "LEGACY_FLAT=1"
+if exist "%NPP_DIR%\SciLexer.dll" if not exist "%NPP_DIR%\plugins\mimeTools\mimeTools.dll" set "LEGACY_FLAT=1"
 
 if "%LEGACY_FLAT%"=="1" (
     set "DEST_DIR=%NPP_DIR%\plugins"
@@ -158,14 +172,13 @@ popd >nul 2>&1
 exit /b 5
 :copy_ok
 
-:: 인터넷/사내망 다운로드 ZIP의 Windows 보안 차단 스트림(Mark-of-the-Web :Zone.Identifier ADS) 자동 제거
 del /F /Q "%DEST_DLL%:Zone.Identifier" >nul 2>&1
 
-echo [설치 완료]
-echo   - 대상 Notepad++ : %NPP_EXE% (%ARCH%)
+echo [설치 완료 - v4.2.4]
+echo   - 대상 Notepad++ : %NPP_EXE% (감지 아키텍처: %ARCH%)
 echo   - 설치된 플러그인: %DEST_DLL%
-echo   - 외부 런타임 의존성: 없음 (Python / Rust / VC++ 재배포 패키지 설치 불필요)
-echo   - 기본 단축키 자동 등록: 왼쪽 Ctrl + Alt + 1 ~ 6
+echo   - 진단 로그 위치 : %DEST_DIR%\MessengerTheme_trace.log (읽기 전용 폴더인 경우 %%TEMP%%\MessengerTheme_trace.log)
+echo   - 기본 단축키    : 왼쪽 Ctrl + Alt + 1 ~ 6
 echo.
 echo 이제 Notepad++를 실행(또는 재시작)한 뒤 .txt 탭에서 바로 사용하세요!
 if "%SILENT%"=="0" pause

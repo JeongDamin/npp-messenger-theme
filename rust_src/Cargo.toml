@@ -1,6 +1,6 @@
 [package]
 name = "messenger_theme"
-version = "4.2.3"
+version = "4.2.4"
 edition = "2021"
 description = "Zero-dependency Native Rust Notepad++ Plugin for Corporate Messenger Real-Time Formatting & Shortcuts"
 license = "MIT"

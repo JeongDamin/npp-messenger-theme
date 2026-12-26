@@ -85,14 +85,12 @@ mod qa_unit_tests {
 
     #[test]
     fn m1_m2_fast_direct_guards_dbcs_and_512b_boundary() {
-        // M1: CP932 0x81 0x5B ('「') followed by `[[ hello ]]]` must parse as FLAG_RED at o_start=2, NOT fuse with trail 0x5B into FLAG_RED_LARGE at o_start=1!
         let sjis = b"\x81\x5B[[ hello ]]]";
         let sjis_spans = parse_segment(sjis, 0, sjis.len(), 932);
         assert_eq!(sjis_spans.len(), 1);
         assert_eq!(sjis_spans[0].flag, FLAG_RED);
         assert_eq!(sjis_spans[0].o_start, 2, "DBCS trail byte 0x5B must never fuse into `[[[`");
         assert!(!crate::parser::should_use_fast_direct(sjis.len(), 932));
-        // M2: exact 512B threshold boundary
         assert!(crate::parser::should_use_fast_direct(512, 65001));
         assert!(!crate::parser::should_use_fast_direct(513, 65001));
 
@@ -205,17 +203,15 @@ mod qa_unit_tests {
             ctrl.can_skip_non_content_updateui(key, dptr, ed.doc_len(), ed.end_styled()),
             "clean styled buffer must fast-skip H_SCROLL / resize SCN_UPDATEUI"
         );
-        // Unstyled tail (`end_styled < doc_len`) must not skip
         assert!(!ctrl.can_skip_non_content_updateui(key, dptr, ed.doc_len(), ed.doc_len() - 1));
-        // Pending edit must not skip
         ctrl.on_scn_modified(key, dptr, crate::controller::ModEditEvent { pos: 0, old_len: 0, new_len: 1 });
         assert!(!ctrl.can_skip_non_content_updateui(key, dptr, ed.doc_len() + 1, ed.doc_len() + 1));
     }
 
     #[test]
     fn e2_communication_info_abi_and_version_sync() {
-        assert_eq!(PLUGIN_VERSION, "4.2.0");
-        assert_eq!(MT_PLUGIN_VERSION_HEX, 0x0004_0203);
+        assert_eq!(PLUGIN_VERSION, "4.2.4");
+        assert_eq!(MT_PLUGIN_VERSION_HEX, 0x0004_0204);
         #[cfg(target_pointer_width = "64")]
         assert_eq!(core::mem::size_of::<crate::win32_plugin::CommunicationInfo>(), 24);
         #[cfg(target_pointer_width = "32")]
@@ -225,7 +221,7 @@ mod qa_unit_tests {
     #[test]
     fn e3_dynamic_warn_indicator_id_propagates_to_controller() {
         let mut ctrl = MessengerController::new(PluginConfig::default());
-        ctrl.warn_indic_id = 9; // Simulates NPPM_ALLOCATEINDICATOR returning ID 9
+        ctrl.warn_indic_id = 9;
         let key = ViewCacheKey { buffer_id: 12, view_slot: 0 };
         let mut ed = MockEditor::new(b"((nospace))", 65001);
         ctrl.sync_view(&mut ed, key, L_TEXT, "indic.txt", true);
@@ -241,20 +237,16 @@ mod qa_unit_tests {
         let k0 = ViewCacheKey { buffer_id: 1, view_slot: 0 };
         let k1 = ViewCacheKey { buffer_id: 1, view_slot: 1 };
         let mut ed = MockEditor::new(b"(( line1 ))\n\n(( line3 ))\n", 65001);
-        ed.set_sel(12, 12); // caret on blank line 2
+        ed.set_sel(12, 12);
 
-        // Pane 0 paints Always (73)
         ctrl.sync_view(&mut ed, k0, L_TEXT, "shared.txt", true);
         assert_eq!(ed.style_at(0), STYLE_DIM_MARKER);
-        // Pane 1 initially syncs Always (73)
         ctrl.sync_view(&mut ed, k1, L_TEXT, "shared.txt", false);
 
-        // RevealMode changes to Never; Pane 1 repaints shared Document to Never (72)
         ctrl.config.reveal_mode = RevealMode::Never;
         ctrl.sync_view(&mut ed, k1, L_TEXT, "shared.txt", false);
         assert_eq!(ed.style_at(0), STYLE_HIDDEN);
 
-        // RevealMode changes back to Always; Pane 0 syncs and MUST repaint all lines back to 73!
         ctrl.config.reveal_mode = RevealMode::Always;
         ctrl.sync_view(&mut ed, k0, L_TEXT, "shared.txt", false);
         assert_eq!(ed.style_at(0), STYLE_DIM_MARKER, "Pane 0 must detect shared-doc reveal_mode change");

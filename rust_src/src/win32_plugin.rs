@@ -1,18 +1,21 @@
-//! Notepad++ Unicode Plugin C ABI (`PluginInterface.h`) & Direct Scintilla 5 Win32 Host Bridge.
+//! Notepad++ Unicode Plugin C ABI (`PluginInterface.h`) & Direct Scintilla Win32 Host Bridge (`v4.2.4`).
 //!
 //! Enforces:
 //! - Exact x64 & x86 `#[repr(C)]` ABI layout verified at compile time against `PluginInterface.h`.
 //! - Zero external runtime dependencies (pure `KERNEL32.dll` + `USER32.dll` + OS CRT; zero `bcryptprimitives.dll`,
 //!   zero VC++ Redistributable, and zero MinGW DLLs so Windows 8/8.1/10/11, VDI, and Wine 8.0+ load cleanly).
 //! - `std::panic::catch_unwind` at every `extern "C"` / `extern "system"` FFI entry point.
-//! - Zero-panic re-entrancy via `thread_local!` `IN_DISPATCH` + `DEFERRED_QUEUE`.
-//! - Borrow-safe `SCI_GETRANGEPOINTER` (`with_range`) via `SciFnDirect` (`extern "system"` / `__stdcall` on x86).
-//! - Pre-registered default `ShortcutKey`s (`왼쪽 Ctrl + Alt + 1 ~ 6`) + live `MessengerTheme.ini` hot-reload.
+//! - Zero-panic re-entrancy via `IN_DISPATCH` + `DEFERRED_QUEUE`, plus strict pre-`NPPN_READY` guards so
+//!   legacy Notepad++ (e.g. v7.3.2 where `_pEditView` is initialized after `loadPlugins`) never dereferences NULL.
+//! - Authentic `Scintilla.h` `SciFnDirect` (`extern "C"` — `__cdecl` on 32-bit x86 matching `ScintillaWin::DirectFunction`,
+//!   and Microsoft x64 ABI on 64-bit x64).
+//! - Stack-only zero-heap Flight-Recorder diagnostic logger (`MessengerTheme_trace.log`) + Vectored Exception Handler (`VEH`)
+//!   armed from PE TLS `DLL_PROCESS_ATTACH` and cleanly disarmed on `DLL_PROCESS_DETACH`.
 
 use core::ffi::c_int;
 
 pub const MENU_ITEM_SIZE: usize = 64;
-pub const NUM_PLUGIN_FUNCS: usize = 11;
+pub const NUM_PLUGIN_FUNCS: usize = 12;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -124,13 +127,11 @@ pub fn win32_dir_root_skip_len(dir_w: &[u16]) -> usize {
         return if n >= 3 && is_sep(dir_w[2]) { 3 } else { 2 };
     }
     if n >= 2 && is_sep(dir_w[0]) && is_sep(dir_w[1]) {
-        // Extended-length prefix `\\?\...`
         if n >= 4 && dir_w[2] == (b'?' as u16) && is_sep(dir_w[3]) {
-            // `\\?\UNC\server\share\...`
             if n >= 8
-                && matches!(dir_w[4], 85 | 117) // 'U' | 'u'
-                && matches!(dir_w[5], 78 | 110) // 'N' | 'n'
-                && matches!(dir_w[6], 67 | 99)  // 'C' | 'c'
+                && matches!(dir_w[4], 85 | 117)
+                && matches!(dir_w[5], 78 | 110)
+                && matches!(dir_w[6], 67 | 99)
                 && is_sep(dir_w[7])
             {
                 let mut p = 8;
@@ -148,12 +149,10 @@ pub fn win32_dir_root_skip_len(dir_w: &[u16]) -> usize {
                 }
                 return p;
             }
-            // `\\?\C:\...`
             if n >= 6 && dir_w[5] == (b':' as u16) {
                 return if n >= 7 && is_sep(dir_w[6]) { 7 } else { 6 };
             }
         }
-        // Standard UNC share `\\server\share\...`
         let mut p = 2;
         while p < n && is_sep(dir_w[p]) {
             p += 1;
@@ -187,11 +186,58 @@ pub mod imp {
     use crate::shortcuts::ShortcutAction;
     use crate::wcag::{colorref_to_rgb, ensure_wcag_contrast, is_dark_background, rgb_to_colorref};
     use core::ffi::c_void;
+    use core::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicUsize, Ordering};
     use std::cell::{Cell, RefCell, UnsafeCell};
     use std::collections::VecDeque;
     use std::panic::{catch_unwind, AssertUnwindSafe};
 
-    pub type SciFnDirect = extern "system" fn(ptr: isize, msg: u32, w_param: usize, l_param: isize) -> isize;
+    /// `SCI_GETDIRECTFUNCTION` (`2184`) returns `ScintillaWin::DirectFunction`, which `Scintilla.h`
+    /// defines as `typedef sptr_t (*SciFnDirect)(sptr_t ptr, unsigned int iMessage, uptr_t wParam, lParam);`
+    /// (`__cdecl` / `extern "C"` on 32-bit x86 `ret`, and Microsoft x64 ABI on 64-bit x64).
+    pub type SciFnDirect = extern "C" fn(ptr: isize, msg: u32, w_param: usize, l_param: isize) -> isize;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct Win32SystemTime {
+        pub year: u16,
+        pub month: u16,
+        pub day_of_week: u16,
+        pub day: u16,
+        pub hour: u16,
+        pub minute: u16,
+        pub second: u16,
+        pub milliseconds: u16,
+    }
+
+    #[repr(C)]
+    pub struct Win32ExceptionRecord {
+        pub exception_code: u32,
+        pub exception_flags: u32,
+        pub exception_record: *mut Win32ExceptionRecord,
+        pub exception_address: *mut c_void,
+        pub number_parameters: u32,
+        pub exception_information: [usize; 15],
+    }
+
+    #[repr(C)]
+    pub struct Win32ExceptionPointers {
+        pub exception_record: *mut Win32ExceptionRecord,
+        pub context_record: *mut u8,
+    }
+
+    pub type VectoredHandlerFn = unsafe extern "system" fn(*mut Win32ExceptionPointers) -> i32;
+
+    #[cfg(target_pointer_width = "32")]
+    const _: () = {
+        assert!(core::mem::offset_of!(Win32ExceptionRecord, exception_address) == 12);
+        assert!(core::mem::offset_of!(Win32ExceptionRecord, exception_information) == 20);
+    };
+
+    #[cfg(target_pointer_width = "64")]
+    const _: () = {
+        assert!(core::mem::offset_of!(Win32ExceptionRecord, exception_address) == 16);
+        assert!(core::mem::offset_of!(Win32ExceptionRecord, exception_information) == 32);
+    };
 
     #[link(name = "user32")]
     extern "system" {
@@ -213,6 +259,13 @@ pub mod imp {
     #[link(name = "kernel32")]
     extern "system" {
         pub fn GetACP() -> u32;
+        pub fn GetCurrentProcessId() -> u32;
+        pub fn GetCurrentThreadId() -> u32;
+        pub fn GetLocalTime(lp_system_time: *mut Win32SystemTime);
+        pub fn GetModuleHandleExW(dw_flags: u32, lp_module_name: *const u16, ph_module: *mut isize) -> i32;
+        pub fn GetModuleFileNameW(h_module: isize, lp_filename: *mut u16, n_size: u32) -> u32;
+        pub fn AddVectoredExceptionHandler(first: u32, handler: Option<VectoredHandlerFn>) -> isize;
+        pub fn RemoveVectoredExceptionHandler(handle: isize) -> u32;
         pub fn QueryPerformanceCounter(lp_performance_count: *mut i64) -> i32;
         pub fn QueryPerformanceFrequency(lp_frequency: *mut i64) -> i32;
         pub fn GetEnvironmentVariableW(lp_name: *const u16, lp_buffer: *mut u16, n_size: u32) -> u32;
@@ -229,6 +282,13 @@ pub mod imp {
             h_template_file: isize,
         ) -> isize;
         pub fn GetFileSizeEx(h_file: isize, lp_file_size: *mut i64) -> i32;
+        pub fn SetFilePointerEx(
+            h_file: isize,
+            li_distance_to_move: i64,
+            lp_new_file_pointer: *mut i64,
+            dw_move_method: u32,
+        ) -> i32;
+        pub fn FlushFileBuffers(h_file: isize) -> i32;
         pub fn ReadFile(
             h_file: isize,
             lp_buffer: *mut u8,
@@ -276,9 +336,662 @@ pub mod imp {
     const FILE_SHARE_WRITE: u32 = 0x0000_0002;
     const CREATE_ALWAYS: u32 = 2;
     const OPEN_EXISTING: u32 = 3;
+    const OPEN_ALWAYS: u32 = 4;
+    const FILE_END: u32 = 2;
     const FILE_ATTRIBUTE_NORMAL: u32 = 0x0000_0080;
     const MOVEFILE_REPLACE_EXISTING: u32 = 0x0000_0001;
     const MOVEFILE_WRITE_THROUGH: u32 = 0x0000_0008;
+    const GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT: u32 = 0x0000_0002;
+    const GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS: u32 = 0x0000_0004;
+
+    // =======================================================================
+    // Zero-Heap, Zero-TLS Stack-Only Flight-Recorder Logger & Crash VEH
+    // =======================================================================
+    struct StackLineBuf<const N: usize> {
+        buf: [u8; N],
+        len: usize,
+    }
+
+    impl<const N: usize> StackLineBuf<N> {
+        #[inline]
+        const fn new() -> Self {
+            Self { buf: [0u8; N], len: 0 }
+        }
+
+        #[inline]
+        fn push_byte(&mut self, b: u8) {
+            if self.len < N {
+                self.buf[self.len] = b;
+                self.len += 1;
+            }
+        }
+
+        #[inline]
+        fn push_bytes(&mut self, s: &[u8]) {
+            let rem = N.saturating_sub(self.len);
+            let n = s.len().min(rem);
+            if n > 0 {
+                self.buf[self.len..self.len + n].copy_from_slice(&s[..n]);
+                self.len += n;
+            }
+        }
+
+        fn push_u32_pad(&mut self, mut val: u32, width: usize) {
+            let mut tmp = [b'0'; 10];
+            let mut idx = 10usize;
+            if val == 0 {
+                idx = 9;
+            } else {
+                while val > 0 && idx > 0 {
+                    idx -= 1;
+                    tmp[idx] = b'0' + (val % 10) as u8;
+                    val /= 10;
+                }
+            }
+            let digits = 10 - idx;
+            if width > digits {
+                for _ in 0..(width - digits) {
+                    self.push_byte(b'0');
+                }
+            }
+            self.push_bytes(&tmp[idx..10]);
+        }
+
+        fn push_u32(&mut self, val: u32) {
+            self.push_u32_pad(val, 0);
+        }
+
+        fn push_hex_u64(&mut self, val: u64, nibbles: usize) {
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            self.push_bytes(b"0x");
+            let count = nibbles.clamp(1, 16);
+            let mut i = count;
+            while i > 0 {
+                i -= 1;
+                let nib = ((val >> (i * 4)) & 0xF) as usize;
+                self.push_byte(HEX[nib]);
+            }
+        }
+
+        #[inline]
+        fn push_hex_usize(&mut self, val: usize) {
+            self.push_hex_u64(val as u64, core::mem::size_of::<usize>() * 2);
+        }
+
+        #[inline]
+        fn push_hex_u32(&mut self, val: u32) {
+            self.push_hex_u64(val as u64, 8);
+        }
+
+        fn push_wide_lossy(&mut self, w: &[u16]) {
+            for ch in core::char::decode_utf16(w.iter().copied().take_while(|&u| u != 0)) {
+                let c = ch.unwrap_or('\u{FFFD}');
+                let mut u8b = [0u8; 4];
+                let s = c.encode_utf8(&mut u8b);
+                self.push_bytes(s.as_bytes());
+            }
+        }
+
+        fn push_timestamp_prefix(&mut self) {
+            let mut st = Win32SystemTime {
+                year: 0,
+                month: 0,
+                day_of_week: 0,
+                day: 0,
+                hour: 0,
+                minute: 0,
+                second: 0,
+                milliseconds: 0,
+            };
+            // SAFETY: Stack `SYSTEMTIME` struct passed to `GetLocalTime`.
+            unsafe {
+                GetLocalTime(&mut st);
+            }
+            self.push_byte(b'[');
+            self.push_u32_pad(st.year as u32, 4);
+            self.push_byte(b'-');
+            self.push_u32_pad(st.month as u32, 2);
+            self.push_byte(b'-');
+            self.push_u32_pad(st.day as u32, 2);
+            self.push_byte(b' ');
+            self.push_u32_pad(st.hour as u32, 2);
+            self.push_byte(b':');
+            self.push_u32_pad(st.minute as u32, 2);
+            self.push_byte(b':');
+            self.push_u32_pad(st.second as u32, 2);
+            self.push_byte(b'.');
+            self.push_u32_pad(st.milliseconds as u32, 3);
+            self.push_bytes(b"] ");
+        }
+
+        #[inline]
+        fn as_bytes(&self) -> &[u8] {
+            &self.buf[..self.len]
+        }
+    }
+
+    struct SyncTracePath(UnsafeCell<[u16; 1024]>);
+    // SAFETY: Written once while `TRACE_INIT_STATE == 1` before transitioning to `2` (`Release`),
+    // and read-only afterward once `TRACE_INIT_STATE.load(Acquire) == 2`.
+    unsafe impl Sync for SyncTracePath {}
+
+    static TRACE_LOG_PATH_Z: SyncTracePath = SyncTracePath(UnsafeCell::new([0u16; 1024]));
+    static TRACE_INIT_STATE: AtomicU32 = AtomicU32::new(0); // 0=uninit, 1=init_in_progress, 2=ready, 3=disabled
+    static TRACE_STEP_ID: AtomicU32 = AtomicU32::new(0);
+    static TRACE_HIGHFREQ_COUNT: AtomicU32 = AtomicU32::new(0);
+    static TRACE_VEH_LOG_COUNT: AtomicU32 = AtomicU32::new(0);
+    static TRACE_VERBOSE_ALL: AtomicBool = AtomicBool::new(false);
+    static IN_PLUGIN_CALL_DEPTH: AtomicU32 = AtomicU32::new(0);
+    static OUR_DLL_BASE_ADDR: AtomicUsize = AtomicUsize::new(0);
+    static VEH_REG_HANDLE: AtomicIsize = AtomicIsize::new(0);
+
+    pub struct PluginCallGuard;
+    impl PluginCallGuard {
+        #[inline]
+        pub fn enter(step: u32) -> Self {
+            TRACE_STEP_ID.store(step, Ordering::Relaxed);
+            IN_PLUGIN_CALL_DEPTH.fetch_add(1, Ordering::AcqRel);
+            Self
+        }
+    }
+    impl Drop for PluginCallGuard {
+        #[inline]
+        fn drop(&mut self) {
+            let _ = IN_PLUGIN_CALL_DEPTH.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+
+    fn try_probe_writable_log(candidate_z: &[u16; 1024], truncate_over_bytes: i64) -> bool {
+        if candidate_z[0] == 0 {
+            return false;
+        }
+        // SAFETY: Valid NUL-terminated UTF-16 buffer probed with `CreateFileW`.
+        unsafe {
+            let mut h = CreateFileW(
+                candidate_z.as_ptr(),
+                GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                core::ptr::null(),
+                OPEN_ALWAYS,
+                FILE_ATTRIBUTE_NORMAL,
+                0,
+            );
+            if h == INVALID_HANDLE_VALUE || h == 0 {
+                return false;
+            }
+            let mut sz: i64 = 0;
+            if GetFileSizeEx(h, &mut sz) != 0 && sz > truncate_over_bytes {
+                CloseHandle(h);
+                h = CreateFileW(
+                    candidate_z.as_ptr(),
+                    GENERIC_WRITE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    core::ptr::null(),
+                    CREATE_ALWAYS,
+                    FILE_ATTRIBUTE_NORMAL,
+                    0,
+                );
+                if h == INVALID_HANDLE_VALUE || h == 0 {
+                    return false;
+                }
+            }
+            CloseHandle(h);
+            true
+        }
+    }
+
+    fn build_sibling_file_z(base_file_w: &[u16], leaf_ascii: &[u8], out: &mut [u16; 1024]) -> bool {
+        let mut last_sep = None;
+        for (i, &c) in base_file_w.iter().enumerate() {
+            if c == 0 {
+                break;
+            }
+            if c == (b'\\' as u16) || c == (b'/' as u16) {
+                last_sep = Some(i);
+            }
+        }
+        let Some(sep_idx) = last_sep else {
+            return false;
+        };
+        if sep_idx + 1 + leaf_ascii.len() >= out.len() {
+            return false;
+        }
+        out.fill(0);
+        out[..=sep_idx].copy_from_slice(&base_file_w[..=sep_idx]);
+        for (k, &b) in leaf_ascii.iter().enumerate() {
+            out[sep_idx + 1 + k] = b as u16;
+        }
+        out[sep_idx + 1 + leaf_ascii.len()] = 0;
+        true
+    }
+
+    fn build_env_dir_file_z(env_ascii_z: &[u16], leaf_ascii: &[u8], out: &mut [u16; 1024]) -> bool {
+        let mut dir_buf = [0u16; 768];
+        // SAFETY: Stack UTF-16 output buffer passed to `GetEnvironmentVariableW`.
+        let n = unsafe { GetEnvironmentVariableW(env_ascii_z.as_ptr(), dir_buf.as_mut_ptr(), 760) } as usize;
+        if n == 0 || n >= 760 {
+            return false;
+        }
+        let has_sep = dir_buf[n - 1] == (b'\\' as u16) || dir_buf[n - 1] == (b'/' as u16);
+        let need = n + usize::from(!has_sep) + leaf_ascii.len() + 1;
+        if need >= out.len() {
+            return false;
+        }
+        out.fill(0);
+        out[..n].copy_from_slice(&dir_buf[..n]);
+        let mut pos = n;
+        if !has_sep {
+            out[pos] = b'\\' as u16;
+            pos += 1;
+        }
+        for &b in leaf_ascii {
+            out[pos] = b as u16;
+            pos += 1;
+        }
+        out[pos] = 0;
+        true
+    }
+
+    fn diag_write_raw_bytes(bytes: &[u8], flush_now: bool) {
+        if bytes.is_empty() || TRACE_INIT_STATE.load(Ordering::Acquire) != 2 {
+            return;
+        }
+        // SAFETY: `TRACE_LOG_PATH_Z` is immutable once `TRACE_INIT_STATE == 2`.
+        unsafe {
+            let path_ptr = (*TRACE_LOG_PATH_Z.0.get()).as_ptr();
+            if *path_ptr == 0 {
+                return;
+            }
+            let h = CreateFileW(
+                path_ptr,
+                GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                core::ptr::null(),
+                OPEN_ALWAYS,
+                FILE_ATTRIBUTE_NORMAL,
+                0,
+            );
+            if h == INVALID_HANDLE_VALUE || h == 0 {
+                return;
+            }
+            let _ = SetFilePointerEx(h, 0, core::ptr::null_mut(), FILE_END);
+            let mut written: u32 = 0;
+            let _ = WriteFile(
+                h,
+                bytes.as_ptr(),
+                bytes.len().min(u32::MAX as usize) as u32,
+                &mut written,
+                core::ptr::null_mut(),
+            );
+            if flush_now {
+                let _ = FlushFileBuffers(h);
+            }
+            CloseHandle(h);
+        }
+    }
+
+    pub fn ensure_diag_trace_init(hint_hmod: isize) {
+        if TRACE_INIT_STATE.load(Ordering::Acquire) >= 2 {
+            return;
+        }
+        if TRACE_INIT_STATE
+            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+
+        let mut hmod = hint_hmod;
+        if hmod == 0 {
+            // SAFETY: Resolves our own DLL `HMODULE` from `isUnicode` code address without incrementing refcount.
+            unsafe {
+                let _ = GetModuleHandleExW(
+                    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                    (isUnicode as *const ()).cast::<u16>(),
+                    &mut hmod,
+                );
+            }
+        }
+        if hmod != 0 {
+            OUR_DLL_BASE_ADDR.store(hmod as usize, Ordering::Release);
+        }
+
+        let mut dll_path = [0u16; 520];
+        let mut exe_path = [0u16; 520];
+        // SAFETY: Valid fixed-size stack UTF-16 buffers passed to `GetModuleFileNameW`.
+        let dll_len = unsafe {
+            if hmod != 0 {
+                GetModuleFileNameW(hmod, dll_path.as_mut_ptr(), 512) as usize
+            } else {
+                0
+            }
+        };
+        // SAFETY: `h_module = 0` queries the host `.exe` (`notepad++.exe`) full path.
+        let exe_len = unsafe { GetModuleFileNameW(0, exe_path.as_mut_ptr(), 512) as usize };
+
+        let leaf = b"MessengerTheme_trace.log";
+        let mut chosen = [0u16; 1024];
+        let mut found_writable = false;
+
+        if dll_len > 0 && dll_len < 512 && build_sibling_file_z(&dll_path[..dll_len], leaf, &mut chosen) {
+            found_writable = try_probe_writable_log(&chosen, 262_144);
+        }
+        if !found_writable {
+            let temp_name = [b'T' as u16, b'E' as u16, b'M' as u16, b'P' as u16, 0];
+            if build_env_dir_file_z(&temp_name, leaf, &mut chosen) {
+                found_writable = try_probe_writable_log(&chosen, 262_144);
+            }
+        }
+        if !found_writable {
+            let tmp_name = [b'T' as u16, b'M' as u16, b'P' as u16, 0];
+            if build_env_dir_file_z(&tmp_name, leaf, &mut chosen) {
+                found_writable = try_probe_writable_log(&chosen, 262_144);
+            }
+        }
+
+        if !found_writable {
+            TRACE_INIT_STATE.store(3, Ordering::Release);
+            return;
+        }
+
+        // Check `MESSENGERTHEME_DEBUG_LOG=1` environment override using stack buffer (zero heap).
+        {
+            let env_dbg = encode_utf16_fixed::<32>("MESSENGERTHEME_DEBUG_LOG");
+            let mut val_w = [0u16; 8];
+            // SAFETY: Stack UTF-16 buffers passed to `GetEnvironmentVariableW`.
+            let vn = unsafe { GetEnvironmentVariableW(env_dbg.as_ptr(), val_w.as_mut_ptr(), 6) };
+            if vn > 0 && (val_w[0] == (b'1' as u16) || val_w[0] == (b't' as u16) || val_w[0] == (b'T' as u16)) {
+                TRACE_VERBOSE_ALL.store(true, Ordering::Release);
+            }
+        }
+
+        // SAFETY: Exclusive writer while `TRACE_INIT_STATE == 1`.
+        unsafe {
+            *TRACE_LOG_PATH_Z.0.get() = chosen;
+        }
+        TRACE_INIT_STATE.store(2, Ordering::Release);
+
+        // Arm our first-chance Vectored Exception Handler (`VEH`) so any Win32 hardware crash is recorded with RVA + registers!
+        // SAFETY: `trace_veh_handler` is a stack-only `extern "system"` callback disarmed on `DLL_PROCESS_DETACH`.
+        let veh = unsafe { AddVectoredExceptionHandler(1, Some(trace_veh_handler)) };
+        if veh != 0 {
+            VEH_REG_HANDLE.store(veh, Ordering::Release);
+        }
+
+        let arch_tag: &[u8] = if cfg!(target_pointer_width = "64") {
+            b"x64"
+        } else {
+            b"x86"
+        };
+        let (pid, tid) = unsafe { (GetCurrentProcessId(), GetCurrentThreadId()) };
+        let mut line = StackLineBuf::<1024>::new();
+        line.push_bytes(b"\r\n========================================================================\r\n");
+        line.push_timestamp_prefix();
+        line.push_bytes(b"MessengerTheme v");
+        line.push_bytes(PLUGIN_VERSION.as_bytes());
+        line.push_bytes(b" (");
+        line.push_bytes(arch_tag);
+        line.push_bytes(b") SESSION START pid=");
+        line.push_u32(pid);
+        line.push_bytes(b" tid=");
+        line.push_u32(tid);
+        line.push_bytes(b" dll_base=");
+        line.push_hex_usize(hmod as usize);
+        line.push_bytes(b"\r\n  dll_path=");
+        if dll_len > 0 && dll_len < dll_path.len() {
+            line.push_wide_lossy(&dll_path[..dll_len]);
+        }
+        line.push_bytes(b"\r\n  exe_path=");
+        if exe_len > 0 && exe_len < exe_path.len() {
+            line.push_wide_lossy(&exe_path[..exe_len]);
+        }
+        line.push_bytes(b"\r\n");
+        diag_write_raw_bytes(line.as_bytes(), true);
+    }
+
+    pub fn diag_log_step(step: u32, msg: &[u8], flush_now: bool) {
+        TRACE_STEP_ID.store(step, Ordering::Relaxed);
+        if TRACE_INIT_STATE.load(Ordering::Acquire) == 0 {
+            ensure_diag_trace_init(0);
+        }
+        if TRACE_INIT_STATE.load(Ordering::Acquire) != 2 {
+            return;
+        }
+        let tid = unsafe { GetCurrentThreadId() };
+        let mut line = StackLineBuf::<512>::new();
+        line.push_timestamp_prefix();
+        line.push_bytes(b"[STEP ");
+        line.push_u32(step);
+        line.push_bytes(b" tid=");
+        line.push_u32(tid);
+        line.push_bytes(b"] ");
+        line.push_bytes(msg);
+        line.push_bytes(b"\r\n");
+        diag_write_raw_bytes(line.as_bytes(), flush_now);
+    }
+
+    pub fn diag_log_step_hex2(step: u32, label: &[u8], k1: &[u8], v1: usize, k2: &[u8], v2: usize, flush_now: bool) {
+        TRACE_STEP_ID.store(step, Ordering::Relaxed);
+        if TRACE_INIT_STATE.load(Ordering::Acquire) == 0 {
+            ensure_diag_trace_init(0);
+        }
+        if TRACE_INIT_STATE.load(Ordering::Acquire) != 2 {
+            return;
+        }
+        let tid = unsafe { GetCurrentThreadId() };
+        let mut line = StackLineBuf::<512>::new();
+        line.push_timestamp_prefix();
+        line.push_bytes(b"[STEP ");
+        line.push_u32(step);
+        line.push_bytes(b" tid=");
+        line.push_u32(tid);
+        line.push_bytes(b"] ");
+        line.push_bytes(label);
+        line.push_byte(b' ');
+        line.push_bytes(k1);
+        line.push_byte(b'=');
+        line.push_hex_usize(v1);
+        line.push_byte(b' ');
+        line.push_bytes(k2);
+        line.push_byte(b'=');
+        line.push_hex_usize(v2);
+        line.push_bytes(b"\r\n");
+        diag_write_raw_bytes(line.as_bytes(), flush_now);
+    }
+
+    pub fn diag_trace_log_path_wide() -> Option<Vec<u16>> {
+        if TRACE_INIT_STATE.load(Ordering::Acquire) == 0 {
+            ensure_diag_trace_init(0);
+        }
+        if TRACE_INIT_STATE.load(Ordering::Acquire) != 2 {
+            return None;
+        }
+        // SAFETY: Immutable after `TRACE_INIT_STATE == 2`.
+        let slice = unsafe { &*TRACE_LOG_PATH_Z.0.get() };
+        let end = slice.iter().position(|&c| c == 0).unwrap_or(slice.len());
+        if end == 0 {
+            None
+        } else {
+            Some(slice[..end].to_vec())
+        }
+    }
+
+    unsafe extern "system" fn trace_veh_handler(ep: *mut Win32ExceptionPointers) -> i32 {
+        const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
+        if ep.is_null() || TRACE_INIT_STATE.load(Ordering::Acquire) != 2 {
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+        // SAFETY: Windows passes a valid `EXCEPTION_POINTERS*` to Vectored Exception Handlers.
+        let (er_ptr, ctx_ptr) = unsafe { ((*ep).exception_record, (*ep).context_record) };
+        if er_ptr.is_null() {
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+        // SAFETY: Non-null `EXCEPTION_RECORD*`.
+        let code = unsafe { (*er_ptr).exception_code };
+        let in_depth = IN_PLUGIN_CALL_DEPTH.load(Ordering::Acquire);
+
+        let is_fatal_hw = matches!(
+            code,
+            0xC000_0005 // EXCEPTION_ACCESS_VIOLATION
+            | 0xC000_001D // EXCEPTION_ILLEGAL_INSTRUCTION
+            | 0xC000_008C // EXCEPTION_ARRAY_BOUNDS_EXCEEDED
+            | 0xC000_0094 // EXCEPTION_INT_DIVIDE_BY_ZERO
+            | 0xC000_0096 // EXCEPTION_PRIV_INSTRUCTION
+            | 0xC000_00FD // EXCEPTION_STACK_OVERFLOW
+            | 0xC000_0374 // STATUS_HEAP_CORRUPTION
+            | 0xC000_0409 // STATUS_STACK_BUFFER_OVERRUN
+        );
+        let is_cxx_inside_plugin = code == 0xE06D_7363 && in_depth > 0;
+        if !is_fatal_hw && !is_cxx_inside_plugin {
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+
+        let prev_cnt = TRACE_VEH_LOG_COUNT.fetch_add(1, Ordering::Relaxed);
+        if prev_cnt >= 16 {
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+
+        // SAFETY: Reading scalar fields from valid `EXCEPTION_RECORD`.
+        let (exc_addr, num_params, info0, info1) = unsafe {
+            (
+                (*er_ptr).exception_address as usize,
+                (*er_ptr).number_parameters,
+                (*er_ptr).exception_information[0],
+                (*er_ptr).exception_information[1],
+            )
+        };
+
+        let mut fault_mod: isize = 0;
+        let mut mod_path = [0u16; 264];
+        let mod_len = unsafe {
+            if exc_addr != 0
+                && GetModuleHandleExW(
+                    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                    exc_addr as *const u16,
+                    &mut fault_mod,
+                ) != 0
+                && fault_mod != 0
+            {
+                GetModuleFileNameW(fault_mod, mod_path.as_mut_ptr(), 260) as usize
+            } else {
+                0
+            }
+        };
+
+        let tid = unsafe { GetCurrentThreadId() };
+        let last_step = TRACE_STEP_ID.load(Ordering::Relaxed);
+        let our_base = OUR_DLL_BASE_ADDR.load(Ordering::Relaxed);
+
+        let mut line = StackLineBuf::<1024>::new();
+        line.push_timestamp_prefix();
+        line.push_bytes(b"!!! VEH_EXCEPTION code=");
+        line.push_hex_u32(code);
+        line.push_bytes(b" addr=");
+        line.push_hex_usize(exc_addr);
+        line.push_bytes(b" in_plugin_depth=");
+        line.push_u32(in_depth);
+        line.push_bytes(b" last_step=");
+        line.push_u32(last_step);
+        line.push_bytes(b" tid=");
+        line.push_u32(tid);
+        line.push_bytes(b" our_base=");
+        line.push_hex_usize(our_base);
+
+        if fault_mod != 0 {
+            let rva = exc_addr.wrapping_sub(fault_mod as usize);
+            line.push_bytes(b"\r\n  fault_module=");
+            if mod_len > 0 && mod_len < mod_path.len() {
+                line.push_wide_lossy(&mod_path[..mod_len]);
+            }
+            line.push_bytes(b" +rva=");
+            line.push_hex_usize(rva);
+        }
+
+        if code == 0xC000_0005 && num_params >= 2 {
+            let op_str: &[u8] = match info0 {
+                0 => b"READ",
+                1 => b"WRITE",
+                8 => b"DEP_EXEC",
+                _ => b"OTHER",
+            };
+            line.push_bytes(b"\r\n  access_violation op=");
+            line.push_bytes(op_str);
+            line.push_bytes(b" target=");
+            line.push_hex_usize(info1);
+        }
+
+        if !ctx_ptr.is_null() {
+            #[cfg(target_arch = "x86")]
+            unsafe {
+                let rd = |off: usize| -> u32 { core::ptr::read_unaligned(ctx_ptr.add(off) as *const u32) };
+                line.push_bytes(b"\r\n  regs_x86 EIP=");
+                line.push_hex_u32(rd(184));
+                line.push_bytes(b" ESP=");
+                line.push_hex_u32(rd(196));
+                line.push_bytes(b" EBP=");
+                line.push_hex_u32(rd(180));
+                line.push_bytes(b" EAX=");
+                line.push_hex_u32(rd(176));
+                line.push_bytes(b" EBX=");
+                line.push_hex_u32(rd(164));
+                line.push_bytes(b" ECX=");
+                line.push_hex_u32(rd(172));
+                line.push_bytes(b" EDX=");
+                line.push_hex_u32(rd(168));
+                line.push_bytes(b" ESI=");
+                line.push_hex_u32(rd(160));
+                line.push_bytes(b" EDI=");
+                line.push_hex_u32(rd(156));
+            }
+            #[cfg(target_arch = "x86_64")]
+            unsafe {
+                let rq = |off: usize| -> u64 { core::ptr::read_unaligned(ctx_ptr.add(off) as *const u64) };
+                line.push_bytes(b"\r\n  regs_x64 RIP=");
+                line.push_hex_u64(rq(248), 16);
+                line.push_bytes(b" RSP=");
+                line.push_hex_u64(rq(152), 16);
+                line.push_bytes(b" RBP=");
+                line.push_hex_u64(rq(160), 16);
+                line.push_bytes(b" RAX=");
+                line.push_hex_u64(rq(120), 16);
+                line.push_bytes(b" RBX=");
+                line.push_hex_u64(rq(144), 16);
+                line.push_bytes(b" RCX=");
+                line.push_hex_u64(rq(128), 16);
+                line.push_bytes(b" RDX=");
+                line.push_hex_u64(rq(136), 16);
+                line.push_bytes(b" R8=");
+                line.push_hex_u64(rq(184), 16);
+                line.push_bytes(b" R9=");
+                line.push_hex_u64(rq(192), 16);
+            }
+        }
+        line.push_bytes(b"\r\n");
+        diag_write_raw_bytes(line.as_bytes(), true);
+        EXCEPTION_CONTINUE_SEARCH
+    }
+
+    unsafe extern "system" fn pe_tls_lifecycle_callback(h_dll: *mut c_void, dw_reason: u32, _pv_reserved: *mut c_void) {
+        const DLL_PROCESS_DETACH: u32 = 0;
+        const DLL_PROCESS_ATTACH: u32 = 1;
+        if dw_reason == DLL_PROCESS_ATTACH {
+            ensure_diag_trace_init(h_dll as isize);
+            diag_log_step(1, b"PE TLS callback: DLL_PROCESS_ATTACH ok", true);
+        } else if dw_reason == DLL_PROCESS_DETACH {
+            diag_log_step(999, b"PE TLS callback: DLL_PROCESS_DETACH", true);
+            let veh = VEH_REG_HANDLE.swap(0, Ordering::AcqRel);
+            if veh != 0 {
+                // SAFETY: Valid VEH registration handle returned by `AddVectoredExceptionHandler`.
+                unsafe {
+                    let _ = RemoveVectoredExceptionHandler(veh);
+                }
+            }
+        }
+    }
+
+    #[used]
+    #[link_section = ".CRT$XLE"]
+    static PE_TLS_DIAG_HOOK: unsafe extern "system" fn(*mut c_void, u32, *mut c_void) = pe_tls_lifecycle_callback;
 
     struct HandleGuard(isize);
     impl Drop for HandleGuard {
@@ -517,8 +1230,7 @@ pub mod imp {
         let na = norm_sep(a);
         let nb = norm_sep(b);
         const CSTR_EQUAL: i32 = 2;
-        // SAFETY: `na` and `nb` are valid UTF-16 slices with explicit code-unit lengths; `CompareStringOrdinal`
-        // performs authentic Windows NTFS ordinal case-insensitive comparison across all Unicode scripts.
+        // SAFETY: `na` and `nb` are valid UTF-16 slices with explicit code-unit lengths.
         unsafe {
             CompareStringOrdinal(na.as_ptr(), na.len() as i32, nb.as_ptr(), nb.len() as i32, 1) == CSTR_EQUAL
         }
@@ -549,9 +1261,6 @@ pub mod imp {
         }
     }
 
-    /// Writes `bytes` (encoded in `eff_cp`) directly into a Win32 `CF_UNICODETEXT` global memory block
-    /// without intermediate `Vec<u16>` buffering, retrying `OpenClipboard` up to 6 times (`Sleep(2)`)
-    /// when another desktop/VDI clipboard watcher briefly holds the lock.
     pub fn win32_copy_bytes_to_clipboard(owner_hwnd: isize, bytes: &[u8], eff_cp: u32) -> bool {
         if bytes.is_empty() || bytes.len() > (i32::MAX as usize) {
             return false;
@@ -621,7 +1330,6 @@ pub mod imp {
             if SetClipboardData(CF_UNICODETEXT, h_mem) == 0 {
                 return false;
             }
-            // Ownership transferred to the Windows clipboard; disarm GlobalFree!
             mem_guard.0 = 0;
             true
         }
@@ -668,6 +1376,7 @@ pub mod imp {
     pub const MENU_IDX_REVEAL_CYCLE: usize = 8;
     pub const MENU_IDX_WARN_TOGGLE: usize = 9;
     pub const MENU_IDX_OPEN_CONFIG: usize = 10;
+    pub const MENU_IDX_OPEN_TRACE_LOG: usize = 11;
 
     fn ensure_plugin_table_init() {
         if PLUGIN_TABLE.initialized.get() {
@@ -691,6 +1400,7 @@ pub mod imp {
                 ("기호 표시 모드 전환 (스마트/항상숨김/현재줄)", Some(cmd_cycle_reveal), false, None),
                 ("공백 누락 오타 점선 힌트 켜기/끄기", Some(cmd_toggle_warn), true, None),
                 ("설정 파일 열기 (MessengerTheme.ini)", Some(cmd_open_config), false, None),
+                ("진단 로그 열기 (MessengerTheme_trace.log)", Some(cmd_open_trace_log), false, None),
             ];
 
             for (i, (title, p_fn, chk, sh_idx)) in specs.into_iter().enumerate() {
@@ -747,7 +1457,7 @@ pub mod imp {
                 (f, p)
             };
             let fn_ptr = if raw_fn != 0 && d_ptr != 0 {
-                // SAFETY: `SCI_GETDIRECTFUNCTION` returns `SciFnDirect` (`extern "system"` / `__stdcall` on x86).
+                // SAFETY: `SCI_GETDIRECTFUNCTION` returns `ScintillaWin::DirectFunction` (`extern "C"` / `__cdecl` on x86).
                 Some(unsafe { core::mem::transmute::<isize, SciFnDirect>(raw_fn) })
             } else {
                 None
@@ -785,7 +1495,7 @@ pub mod imp {
                         tmp.truncate(nul);
                     }
                     if !tmp.is_empty() {
-                        tmp.push(0); // NUL-terminated for SCI_STYLESETFONT
+                        tmp.push(0);
                         font_buf = tmp;
                         break;
                     }
@@ -794,8 +1504,6 @@ pub mod imp {
             if font_buf.is_empty() {
                 font_buf = b"Malgun Gothic\0".to_vec();
             }
-            // Prefer hundredths-of-a-point fractional font size (`SCI_STYLEGETSIZEFRACTIONAL`)
-            // so fractional fonts (e.g. 10.5pt = 1050) and high-DPI scaling match default text exactly!
             let mut base_sz_frac = self.call(SCI_STYLEGETSIZEFRACTIONAL, 32, 0) as i32;
             if base_sz_frac <= 0 {
                 base_sz_frac = self.call(SCI_STYLEGETSIZEFRACTIONAL, 0, 0) as i32;
@@ -846,7 +1554,7 @@ pub mod imp {
                 return f(&[]);
             }
             // SAFETY: `SCI_GETRANGEPOINTER` closes any gap inside `[s..s+len)` and returns a valid pointer
-            // for `len` bytes. Closure `f(&[u8])` borrows `&mut self`, preventing mutating Scintilla calls while alive!
+            // for `len` bytes. Closure `f(&[u8])` borrows `&mut self`, preventing mutating Scintilla calls while alive.
             let slice = unsafe { core::slice::from_raw_parts(ptr, len) };
             f(slice)
         }
@@ -1099,6 +1807,7 @@ pub mod imp {
         }
 
         fn configure_styles(&mut self, cfg: &PluginConfig, indic_id: usize) {
+            TRACE_STEP_ID.store(108, Ordering::Relaxed);
             let (bg, fg) = self.theme_bg_fg();
             let (font_cstr, base_size_frac) = self.detect_base_font_and_size();
             let is_dark = is_dark_background(bg);
@@ -1222,8 +1931,6 @@ pub mod imp {
         pub ctrl: MessengerController,
         pub config_path_w: Option<Vec<u16>>,
         pub cached_fname: RefCell<Option<(usize, String)>>,
-        /// Tracks `(buffer_id, doc_ptr)` last observed in each split-view pane (`0` = main, `1` = second)
-        /// across `ctrl.invalidate_all()` so Dark Mode / INI hot-reload / Toggle-Off updates BOTH panes immediately!
         pub slot_last_buf: [(usize, usize); 2],
         pub last_menu_checks: Cell<Option<(bool, bool)>>,
         pub allocated_indic_id: Option<usize>,
@@ -1263,15 +1970,37 @@ pub mod imp {
 
         pub fn init_handles(&mut self, data: NppData) {
             self.npp = data;
+            self.refresh_sci_views();
+        }
+
+        pub fn refresh_sci_views(&mut self) {
             // SAFETY: Kernel32 `GetACP` takes no arguments and is thread-safe.
             let sys_acp = unsafe { GetACP() };
             let acp = if sys_acp > 0 { sys_acp } else { 65001 };
-            self.views[0] = SciDirectView::from_hwnd(data.npp_handle, data.scintilla_main_handle, acp);
-            self.views[1] = SciDirectView::from_hwnd(data.npp_handle, data.scintilla_second_handle, acp);
+            self.views[0] = SciDirectView::from_hwnd(self.npp.npp_handle, self.npp.scintilla_main_handle, acp);
+            self.views[1] = SciDirectView::from_hwnd(self.npp.npp_handle, self.npp.scintilla_second_handle, acp);
+            diag_log_step_hex2(
+                31,
+                b"SciDirectView[0]",
+                b"fn",
+                self.views[0].fn_ptr.map_or(0, |f| f as usize),
+                b"ptr",
+                self.views[0].direct_ptr as usize,
+                true,
+            );
+            diag_log_step_hex2(
+                32,
+                b"SciDirectView[1]",
+                b"fn",
+                self.views[1].fn_ptr.map_or(0, |f| f as usize),
+                b"ptr",
+                self.views[1].direct_ptr as usize,
+                true,
+            );
         }
 
         pub fn active_view_slot(&self) -> u8 {
-            if self.npp.npp_handle == 0 {
+            if !self.ready || self.npp.npp_handle == 0 {
                 return 0;
             }
             let mut which: i32 = 0;
@@ -1298,21 +2027,19 @@ pub mod imp {
         }
 
         pub fn current_buffer_id(&self) -> usize {
-            if self.npp.npp_handle == 0 {
+            if !self.ready || self.npp.npp_handle == 0 {
                 return 0;
             }
-            // SAFETY: Valid Notepad++ query returning active BufferID.
+            // SAFETY: Valid Notepad++ query returning active BufferID (safe once `self.ready == true`).
             unsafe { SendMessageW(self.npp.npp_handle, NPPM_GETCURRENTBUFFERID, 0, 0) as usize }
         }
 
-        /// Queries Notepad++ directly for the active `BufferID` in `slot` (`0 = MAIN_VIEW`, `1 = SUB_VIEW`)
-        /// via `NPPM_GETCURRENTDOCINDEX` + `NPPM_GETBUFFERIDFROMPOS`, enabling non-cloned dual-pane sync!
         pub fn view_active_buffer_id(&self, slot: u8) -> Option<usize> {
-            if self.npp.npp_handle == 0 {
+            if !self.ready || self.npp.npp_handle == 0 {
                 return None;
             }
             let iview = if slot == 1 { 1isize } else { 0isize };
-            // SAFETY: `NPPM_GETCURRENTDOCINDEX(0, iView)` returns active tab index or `-1` if that pane is empty/closed.
+            // SAFETY: `NPPM_GETCURRENTDOCINDEX(0, iView)` returns active tab index or `-1`.
             let doc_idx = unsafe { SendMessageW(self.npp.npp_handle, NPPM_GETCURRENTDOCINDEX, 0, iview) };
             if doc_idx < 0 {
                 return None;
@@ -1324,8 +2051,6 @@ pub mod imp {
             if bid != 0 { Some(bid) } else { None }
         }
 
-        /// Dynamically allocates a dedicated Scintilla indicator ID via `NPPM_ALLOCATEINDICATOR` (`2137`)
-        /// on `NPPN_READY` so our space-typo hint never collides with other Notepad++ plugins.
         pub fn allocate_warning_indicator(&mut self) {
             if let Some(id) = self.allocated_indic_id {
                 self.ctrl.warn_indic_id = id;
@@ -1333,10 +2058,19 @@ pub mod imp {
                 return;
             }
             if self.npp.npp_handle != 0 {
-                // SAFETY: `NPPM_GETNPPVERSION(0, 0)` returns `HIWORD = major`, `LOWORD = minor` (safe since N++ v4.x).
+                // SAFETY: `NPPM_GETNPPVERSION(0, 0)` returns `HIWORD = major`, `LOWORD = minor`.
                 // Only invoke `NPPM_ALLOCATEINDICATOR` (`NPPMSG + 113`) on Notepad++ v8+ to stay 100% safe on v7.3.2+.
                 let npp_ver = unsafe { SendMessageW(self.npp.npp_handle, NPPM_GETNPPVERSION, 0, 0) } as u32;
                 let npp_major = (npp_ver >> 16) & 0xFFFF;
+                diag_log_step_hex2(
+                    103,
+                    b"NPPM_GETNPPVERSION",
+                    b"ver",
+                    npp_ver as usize,
+                    b"major",
+                    npp_major as usize,
+                    true,
+                );
                 if npp_major >= 8 {
                     let mut alloc_id: i32 = -1;
                     // SAFETY: Official Notepad++ `NPPM_ALLOCATEINDICATOR(1, &mut alloc_id)` protocol.
@@ -1362,7 +2096,7 @@ pub mod imp {
         }
 
         pub fn current_lang_type(&self) -> i32 {
-            if self.npp.npp_handle == 0 {
+            if !self.ready || self.npp.npp_handle == 0 {
                 return L_TEXT;
             }
             let mut lang: i32 = L_TEXT;
@@ -1379,7 +2113,7 @@ pub mod imp {
         }
 
         pub fn buffer_lang_type(&self, buf_id: usize) -> i32 {
-            if self.npp.npp_handle == 0 || buf_id == 0 {
+            if !self.ready || self.npp.npp_handle == 0 || buf_id == 0 {
                 return L_TEXT;
             }
             // SAFETY: `NPPM_GETBUFFERLANGTYPE` returns `LangType` for any valid `BufferID` (or `-1` on error).
@@ -1388,7 +2122,7 @@ pub mod imp {
         }
 
         pub fn full_path_wide_from_buffer_id(&self, buf_id: usize) -> Option<Vec<u16>> {
-            if self.npp.npp_handle == 0 || buf_id == 0 {
+            if !self.ready || self.npp.npp_handle == 0 || buf_id == 0 {
                 return None;
             }
             // SAFETY: Two-step `NPPM_GETFULLPATHFROMBUFFERID` UTF-16 length + copy protocol.
@@ -1419,9 +2153,7 @@ pub mod imp {
                 return None;
             }
             // SAFETY: Always pass a valid non-NULL UTF-16 buffer to `NPPM_GETPLUGINSCONFIGDIR`.
-            // Legacy Notepad++ (e.g. v7.3.2) executes `lstrcpy((wchar_t*)lParam, ...)` without checking
-            // `lParam != 0` when `wParam == 0`, which triggers a NULL-write Access Violation (`Unknown exception`)
-            // if queried with `(0, 0)`. A 4096-unit buffer (with 32768-unit retry) works across v4.x..v8.x+.
+            // Legacy Notepad++ (e.g. v7.3.2) returns 0 or faults if `wParam == 0` / `lParam == 0`.
             for &cap in &[4096usize, 32_768usize] {
                 let mut buf = vec![0u16; cap];
                 let ok = unsafe {
@@ -1444,7 +2176,9 @@ pub mod imp {
         }
 
         pub fn load_or_create_ini(&mut self) {
+            TRACE_STEP_ID.store(104, Ordering::Relaxed);
             let Some(cfg_dir_w) = self.query_plugins_config_dir_wide() else {
+                diag_log_step(104, b"query_plugins_config_dir_wide returned None", true);
                 return;
             };
             win32_create_dir_all(&cfg_dir_w);
@@ -1456,8 +2190,12 @@ pub mod imp {
             } else {
                 let _ = write_atomic_utf8(&ini_path_w, &self.ctrl.config.to_ini_string());
             }
+            if self.ctrl.config.debug_log {
+                TRACE_VERBOSE_ALL.store(true, Ordering::Release);
+            }
             self.config_path_w = Some(ini_path_w);
             self.sync_menu_checks();
+            diag_log_step(105, b"load_or_create_ini ok", true);
         }
 
         pub fn save_ini(&self) {
@@ -1509,6 +2247,7 @@ pub mod imp {
         }
 
         pub fn active_context(&self) -> (u8, ViewCacheKey, i32, String) {
+            TRACE_STEP_ID.store(107, Ordering::Relaxed);
             let slot = self.active_view_slot();
             let buf_id = self.current_buffer_id();
             let lang = self.current_lang_type();
@@ -1590,6 +2329,9 @@ pub mod imp {
         }
 
         pub fn sync_inactive_split_pane(&mut self, active_slot: u8, force_full: bool) {
+            if !self.ready {
+                return;
+            }
             let other_slot = if active_slot == 0 { 1u8 } else { 0u8 };
             let mut view = self.views[other_slot as usize];
             if view.sci_hwnd == 0 {
@@ -1760,21 +2502,22 @@ pub mod imp {
             return;
         }
         IN_DISPATCH.set(true);
-        let _ = catch_unwind(AssertUnwindSafe(|| {
+        let res = catch_unwind(AssertUnwindSafe(|| {
             HOST.with(|cell| {
                 if let Ok(mut host) = cell.try_borrow_mut() {
                     f(&mut host);
                 }
             });
-            // Drain all notifications queued synchronously during Win32 SendMessageW / Scintilla mutations!
             let mut drained = 0usize;
             loop {
                 if DEFERRED_MOD_OVERFLOW.replace(false) {
                     DEFERRED_QUEUE.with(|q| q.borrow_mut().clear());
                     HOST.with(|cell| {
                         if let Ok(mut host) = cell.try_borrow_mut() {
-                            host.ctrl.invalidate_all();
-                            host.sync_both_views(true);
+                            if host.ready {
+                                host.ctrl.invalidate_all();
+                                host.sync_both_views(true);
+                            }
                         }
                     });
                     break;
@@ -1788,14 +2531,19 @@ pub mod imp {
                     DEFERRED_QUEUE.with(|q| q.borrow_mut().clear());
                     HOST.with(|cell| {
                         if let Ok(mut host) = cell.try_borrow_mut() {
-                            host.ctrl.invalidate_all();
-                            host.sync_both_views(true);
+                            if host.ready {
+                                host.ctrl.invalidate_all();
+                                host.sync_both_views(true);
+                            }
                         }
                     });
                     break;
                 }
                 HOST.with(|cell| {
                     if let Ok(mut host) = cell.try_borrow_mut() {
+                        if !host.ready {
+                            return;
+                        }
                         match ev {
                             DeferredEvent::ScnModified {
                                 hwnd_from,
@@ -1821,11 +2569,18 @@ pub mod imp {
                 });
             }
         }));
+        if res.is_err() {
+            diag_log_step(900, b"RUST_PANIC caught inside with_host_reentrant_safe", true);
+        }
         IN_DISPATCH.set(false);
     }
 
     fn dispatch_shortcut(action: ShortcutAction) {
+        let _guard = PluginCallGuard::enter(200);
         with_host_reentrant_safe(|host| {
+            if !host.ready {
+                return;
+            }
             let (slot, key, lang, fname_lower) = host.active_context();
             let views_snap = host.views;
             let mut view = host.views[slot as usize];
@@ -1861,7 +2616,11 @@ pub mod imp {
     }
 
     extern "C" fn cmd_toggle_enabled() {
+        let _guard = PluginCallGuard::enter(210);
         with_host_reentrant_safe(|host| {
+            if !host.ready {
+                return;
+            }
             let (slot, key, lang, fname_lower) = host.active_context();
             let mut view = host.views[slot as usize];
             host.ctrl.toggle_enabled(&mut view, key, lang, &fname_lower);
@@ -1872,7 +2631,11 @@ pub mod imp {
     }
 
     extern "C" fn cmd_cycle_reveal() {
+        let _guard = PluginCallGuard::enter(211);
         with_host_reentrant_safe(|host| {
+            if !host.ready {
+                return;
+            }
             let (slot, key, lang, fname_lower) = host.active_context();
             let mut view = host.views[slot as usize];
             host.ctrl.cycle_reveal_mode(&mut view, key, lang, &fname_lower);
@@ -1882,7 +2645,11 @@ pub mod imp {
     }
 
     extern "C" fn cmd_toggle_warn() {
+        let _guard = PluginCallGuard::enter(212);
         with_host_reentrant_safe(|host| {
+            if !host.ready {
+                return;
+            }
             let (slot, key, lang, fname_lower) = host.active_context();
             let mut view = host.views[slot as usize];
             host.ctrl.toggle_warn_missing_space(&mut view, key, lang, &fname_lower);
@@ -1893,6 +2660,7 @@ pub mod imp {
     }
 
     extern "C" fn cmd_open_config() {
+        let _guard = PluginCallGuard::enter(213);
         with_host_reentrant_safe(|host| {
             if host.config_path_w.is_none() {
                 host.load_or_create_ini();
@@ -1910,36 +2678,77 @@ pub mod imp {
         });
     }
 
+    extern "C" fn cmd_open_trace_log() {
+        let _guard = PluginCallGuard::enter(214);
+        diag_log_step(214, b"menu: cmd_open_trace_log invoked", true);
+        with_host_reentrant_safe(|host| {
+            if host.npp.npp_handle == 0 {
+                return;
+            }
+            if let Some(log_w) = diag_trace_log_path_wide() {
+                let wide = to_nul_wide(&log_w);
+                // SAFETY: `NPPM_DOOPEN` opens the diagnostic trace log in a Notepad++ tab.
+                unsafe {
+                    SendMessageW(host.npp.npp_handle, NPPM_DOOPEN, 0, wide.as_ptr() as isize);
+                }
+            }
+        });
+    }
+
     // =======================================================================
     // 6 Exported Notepad++ Unicode Plugin C ABI Entry Points (`__cdecl`)
     // =======================================================================
 
     #[no_mangle]
     pub extern "C" fn isUnicode() -> c_int {
+        let _guard = PluginCallGuard::enter(10);
+        ensure_diag_trace_init(0);
+        diag_log_step(10, b"isUnicode() -> 1", true);
         1
     }
 
     #[no_mangle]
     pub extern "C" fn setInfo(notpad_plus_data: NppData) {
-        let _ = catch_unwind(AssertUnwindSafe(|| {
+        let _guard = PluginCallGuard::enter(30);
+        ensure_diag_trace_init(0);
+        diag_log_step_hex2(
+            30,
+            b"setInfo enter",
+            b"npp",
+            notpad_plus_data.npp_handle as usize,
+            b"sci1",
+            notpad_plus_data.scintilla_main_handle as usize,
+            true,
+        );
+        let res = catch_unwind(AssertUnwindSafe(|| {
             ensure_plugin_table_init();
             with_host_reentrant_safe(|host| {
                 host.init_handles(notpad_plus_data);
             });
         }));
+        if res.is_err() {
+            diag_log_step(901, b"setInfo caught panic", true);
+        } else {
+            diag_log_step(33, b"setInfo done", true);
+        }
     }
 
     #[no_mangle]
     pub extern "C" fn getName() -> *const u16 {
+        let _guard = PluginCallGuard::enter(20);
+        ensure_diag_trace_init(0);
         let _ = catch_unwind(|| {
             ensure_plugin_table_init();
         });
+        diag_log_step(20, b"getName() ok", true);
         // SAFETY: Initialized immutable UTF-16 static array.
         unsafe { (*PLUGIN_TABLE.name_utf16.get()).as_ptr() }
     }
 
     #[no_mangle]
     pub extern "C" fn getFuncsArray(nb_f: *mut c_int) -> *mut FuncItem {
+        let _guard = PluginCallGuard::enter(40);
+        ensure_diag_trace_init(0);
         let _ = catch_unwind(AssertUnwindSafe(|| {
             ensure_plugin_table_init();
             if !nb_f.is_null() {
@@ -1949,12 +2758,14 @@ pub mod imp {
                 }
             }
         }));
+        diag_log_step(40, b"getFuncsArray() -> 12 items", true);
         // SAFETY: Static `FuncItem` table lives for the entire DLL lifetime.
         unsafe { (*PLUGIN_TABLE.funcs.get()).as_mut_ptr() }
     }
 
     #[no_mangle]
     pub extern "C" fn messageProc(message: u32, _w_param: usize, l_param: isize) -> isize {
+        let _guard = PluginCallGuard::enter(60);
         if message != NPPM_MSGTOPLUGIN {
             return 1;
         }
@@ -1976,6 +2787,9 @@ pub mod imp {
                 }
                 MT_IPC_RELOAD_CONFIG => {
                     with_host_reentrant_safe(|host| {
+                        if !host.ready {
+                            return;
+                        }
                         host.load_or_create_ini();
                         host.ctrl.invalidate_all();
                         host.sync_menu_checks();
@@ -1991,6 +2805,9 @@ pub mod imp {
                         None
                     };
                     with_host_reentrant_safe(|host| {
+                        if !host.ready {
+                            return;
+                        }
                         let target_en = desired.unwrap_or(!host.ctrl.config.enabled);
                         if host.ctrl.config.enabled != target_en {
                             let (slot, key, lang, fname_lower) = host.active_context();
@@ -2046,13 +2863,39 @@ pub mod imp {
         if notify_code.is_null() {
             return;
         }
-        let _ = catch_unwind(AssertUnwindSafe(|| {
+        let _guard = PluginCallGuard::enter(50);
+        let res = catch_unwind(AssertUnwindSafe(|| {
             // SAFETY: Read only the leading `SciNotifyHeader` (`nmhdr`) first so legacy Notepad++ / Scintilla 3.x
             // builds with smaller `SCNotification` structs never read past the caller's struct boundary.
             let nmhdr = unsafe { core::ptr::addr_of!((*notify_code).nmhdr).read() };
             let code = nmhdr.code;
 
-            // Always capture `SCN_MODIFIED` text insertions/deletions even during re-entrant `SCI_REPLACETARGET`!
+            // Log lifecycle notifications unconditionally, and cap high-frequency Scintilla events after 15 samples unless `debug_log=1`.
+            let is_lifecycle = (1000..2000).contains(&code);
+            if is_lifecycle {
+                diag_log_step_hex2(
+                    51,
+                    b"beNotified(NPPN)",
+                    b"code",
+                    code as usize,
+                    b"id_from",
+                    nmhdr.id_from,
+                    true,
+                );
+            } else if TRACE_VERBOSE_ALL.load(Ordering::Relaxed)
+                || TRACE_HIGHFREQ_COUNT.fetch_add(1, Ordering::Relaxed) < 15
+            {
+                diag_log_step_hex2(
+                    51,
+                    b"beNotified(SCN)",
+                    b"code",
+                    code as usize,
+                    b"hwnd",
+                    nmhdr.hwnd_from as usize,
+                    false,
+                );
+            }
+
             if code == SCN_MODIFIED {
                 // SAFETY: `SCN_MODIFIED` originates from Scintilla with valid `modification_type`/`position`/`length`.
                 let (mt, raw_pos, raw_len) = unsafe {
@@ -2085,6 +2928,12 @@ pub mod imp {
                         return;
                     }
                     with_host_reentrant_safe(|host| {
+                        // CRITICAL v7.3.2 GUARD: Never query `NPPM_GETCURRENTBUFFERID` or `NPPM_GETCURRENTSCINTILLA`
+                        // before `NPPN_READY` (`host.ready == true`), because `_pEditView` is still NULL during early startup!
+                        if !host.ready {
+                            diag_log_step(52, b"pre-ready SCN_MODIFIED safely ignored", false);
+                            return;
+                        }
                         let slot = host
                             .slot_from_hwnd(nmhdr.hwnd_from)
                             .unwrap_or_else(|| host.active_view_slot());
@@ -2120,26 +2969,40 @@ pub mod imp {
 
             with_host_reentrant_safe(|host| match code {
                 NPPN_READY => {
+                    diag_log_step(101, b"NPPN_READY start", true);
                     CACHED_THEME_COLORS.set(None);
                     host.invalidate_fname_cache();
+                    host.refresh_sci_views();
                     host.ready = true;
+                    diag_log_step(102, b"NPPN_READY views refreshed & ready=true", true);
                     host.allocate_warning_indicator();
                     host.load_or_create_ini();
+                    diag_log_step(106, b"NPPN_READY sync_both_views start", true);
                     host.sync_both_views(true);
+                    diag_log_step(109, b"NPPN_READY COMPLETE", true);
                     #[cfg(feature = "e2e-selftest")]
                     crate::e2e_selftest::schedule_if_requested(host.npp.npp_handle);
                 }
                 NPPN_BUFFERACTIVATED | NPPN_LANGCHANGED => {
+                    if !host.ready {
+                        return;
+                    }
                     host.invalidate_fname_cache();
                     host.ctrl.clear_status_cache();
                     host.sync_active(false);
                 }
                 NPPN_WORDSTYLESUPDATED | NPPN_DARKMODECHANGED | NPPN_GLOBALMODIFIED => {
+                    if !host.ready {
+                        return;
+                    }
                     CACHED_THEME_COLORS.set(None);
                     host.ctrl.invalidate_all();
                     host.sync_both_views(true);
                 }
                 NPPN_FILECLOSED => {
+                    if !host.ready {
+                        return;
+                    }
                     host.invalidate_fname_cache();
                     let closed_bid = nmhdr.id_from;
                     for sb in &mut host.slot_last_buf {
@@ -2150,15 +3013,18 @@ pub mod imp {
                     host.ctrl.invalidate_buffer(closed_bid);
                 }
                 NPPN_FILESAVED => {
+                    if !host.ready {
+                        return;
+                    }
                     host.invalidate_fname_cache();
                     let saved_bid = nmhdr.id_from;
-                    // Live hot-reload when `MessengerTheme.ini` itself is saved in Notepad++!
                     if let (Some(saved_w), Some(cfg_w)) =
                         (host.full_path_wide_from_buffer_id(saved_bid), host.config_path_w.clone())
                     {
                         if utf16_paths_equal_ci(&saved_w, &cfg_w) {
                             if let Some(txt) = read_text_utf8_or_utf16(&cfg_w) {
                                 host.ctrl.config = PluginConfig::from_ini_str(&txt);
+                                TRACE_VERBOSE_ALL.store(host.ctrl.config.debug_log, Ordering::Release);
                                 host.ctrl.invalidate_all();
                                 host.sync_menu_checks();
                                 host.sync_both_views(true);
@@ -2184,10 +3050,10 @@ pub mod imp {
                             |ctrl| drain_deferred_scn_modified_for_host(&views_snap, slot, key.buffer_id, ctrl),
                         );
                     }
-                    // Always re-sync views on save (e.g. SaveAs `.txt` <-> `.log`/`.md` updates target eligibility immediately)
                     host.sync_both_views(false);
                 }
                 NPPN_SHUTDOWN => {
+                    diag_log_step(800, b"NPPN_SHUTDOWN start", true);
                     host.ready = false;
                     host.invalidate_fname_cache();
                     host.slot_last_buf = [(0, 0); 2];
@@ -2199,8 +3065,12 @@ pub mod imp {
                     LAST_STATUS_BAR_SENT.with(|s| s.borrow_mut().clear());
                     DEFERRED_QUEUE.with(|q| q.borrow_mut().clear());
                     DEFERRED_MOD_OVERFLOW.set(false);
+                    diag_log_step(801, b"NPPN_SHUTDOWN complete", true);
                 }
                 SCN_UPDATEUI => {
+                    if !host.ready {
+                        return;
+                    }
                     const RELEVANT_UI_MASK: i32 = SC_UPDATE_CONTENT | SC_UPDATE_SELECTION | SC_UPDATE_V_SCROLL;
                     // SAFETY: `SCN_UPDATEUI` originates from Scintilla with a valid `updated` bitmask.
                     let updated = unsafe { core::ptr::addr_of!((*notify_code).updated).read() };
@@ -2218,10 +3088,16 @@ pub mod imp {
                     host.sync_for_hwnd(nmhdr.hwnd_from, false);
                 }
                 SCN_STYLENEEDED => {
+                    if !host.ready {
+                        return;
+                    }
                     host.sync_for_hwnd(nmhdr.hwnd_from, false);
                 }
                 _ => {}
             });
         }));
+        if res.is_err() {
+            diag_log_step(902, b"beNotified caught panic", true);
+        }
     }
 }

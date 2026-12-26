@@ -12,6 +12,7 @@ rustflags = [
 linker = "i686-w64-mingw32-gcc"
 rustflags = [
     "-C", "target-feature=+crt-static",
+    "-C", "llvm-args=-stackrealign",
     "-C", "link-arg=-static-libgcc",
     "-C", "link-arg=-Wl,-Bstatic",
     "-C", "link-arg=-lpthread",

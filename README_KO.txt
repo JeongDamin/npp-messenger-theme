@@ -1,38 +1,54 @@
 ﻿================================================================================
- Notepad++ 사내메신저 실시간 강조 테마 (MessengerTheme.dll v4.2.3 — Native Rust)
+ Notepad++ 사내메신저 실시간 강조 테마 (MessengerTheme.dll v4.2.4 — Native Rust)
 ================================================================================
 
-1. 핵심 특징 (외부 설치 0개 · 초저지연 Native DLL)
+1. 핵심 특징 및 v4.2.4 호환성/진단 업데이트
 --------------------------------------------------------------------------------
  - 사용자 PC에 Rust, Python, PythonScript, VC++ 재배포 패키지 등 그 어떤 추가
    프로그램도 설치할 필요가 없는 순수 단일 Windows DLL 플러그인입니다.
- - Windows 8 / 8.1 / 10 / 11 및 사내 망분리 VDI(64비트·32비트) 모두 완벽 호환됩니다.
- - 설치 즉시 [왼쪽 Ctrl + Alt + 1 ~ 6] 기본 단축키가 자동 등록됩니다.
- - UTF-8 및 한국어 Windows 기본 ANSI(CP949) 문서를 모두 완벽히 지원하며,
-   NPPM_ALLOCATEINDICATOR 동적 인디케이터 할당으로 타 플러그인 충돌이 0건입니다.
+ - Windows 8 / 8.1 / 10 / 11 (64비트·32비트) 및 구버전 Notepad++ v7.3.2 ~ 최신 v8.x까지
+   전 버전 호환됩니다.
+   * [v4.2.4 핵심 수정]:
+     1) Notepad++ v7.3.2 (32-bit `SciLexer.dll`) 직접 호출 함수(`ScintillaWin::DirectFunction`,
+        `__cdecl`) 호출 규약 정합성 수정 및 32-bit MSVC 4바이트 스택 정렬(`-stackrealign`) 적용
+     2) v7.3.2 초기 기동 시 `NPPN_READY` 이전 `_pEditView == NULL` 구간 `SCN_MODIFIED` 방어
+     3) 무의존성 비행기록계 진단 로거(`MessengerTheme_trace.log`) + 하드웨어 예외 추적기(`VEH`)
+        및 독립 로그 수집 배치 도구(`collect_diag_log.bat`) 탑재!
 
-2. 10초 설치 방법 (둘 중 편한 방법 1가지 선택)
+2. 64비트 Windows + 32비트 포터블 Notepad++ (v7.3.2 등) 설치 주의사항
+--------------------------------------------------------------------------------
+ - Windows OS가 64비트여도 **실행 중인 Notepad++가 32비트(x86)**라면 반드시
+   **`x86\MessengerTheme.dll`**을 사용해야 합니다 (64비트 Notepad++만 `x64\MessengerTheme.dll` 사용).
+ - Notepad++ **v7.5.9 이하 구버전(예: v7.3.2)**은 하위 폴더(`plugins\MessengerTheme\`)가 아니라
+   `notepad++.exe` 옆의 **`plugins\MessengerTheme.dll`** 경로에서 직접 플러그인을 읽습니다!
+ - 또한 과거에 `C:\Users\사용자\AppData\Roaming\Notepad++\plugins` 안에 구버전 DLL을 넣어둔 적이
+   있다면 포터블 실행 시에도 해당 구버전 DLL이 먼저 로드될 수 있으므로 반드시 삭제해 주세요
+   (`install_messenger_theme.bat` 실행 시 자동으로 감지해 정리해 줍니다).
+
+3. 10초 설치 방법
 --------------------------------------------------------------------------------
  [방법 A — 원클릭 자동 설치]
   1) 실행 중인 Notepad++를 닫습니다.
-  2) 압축을 모두 푼 뒤 `install_messenger_theme.bat`을 우클릭하여
-     [관리자 권한으로 실행(Run as administrator)]을 클릭합니다
-     (포터블 버전은 일반 더블클릭 또는 폴더 경로 입력으로 바로 설치되며,
-      다운로드 보안 차단 스트림 `:Zone.Identifier`도 자동으로 해제됩니다).
-  3) Notepad++를 실행하면 즉시 적용됩니다!
+  2) 압축을 모두 푼 뒤 `install_messenger_theme.bat`을 실행합니다
+     (다운로드 폴더 등의 포터블 버전은 `notepad++.exe`가 있는 폴더 경로를 붙여넣으면
+      32/64비트와 구버전/신버전 폴더 구조를 자동 판별해 설치하고 보안 차단을 해제합니다).
 
- [방법 B — 수동 1파일 복사 (보안 정책으로 .bat 실행이 제한된 PC)]
-  1) 사내 포털/웹에서 받은 ZIP을 풀기 전, ZIP 파일 우클릭 -> [속성(Properties)]
-     하단에 [차단 해제(Unblock)] 체크박스가 있다면 체크 후 [적용]을 누릅니다.
-  2) Notepad++ 상단 메뉴 [? -> 디버그 정보...(Debug Info...)]에서 64-bit / 32-bit를
-     확인합니다.
-  3) Notepad++ 설치 폴더 아래 `plugins\MessengerTheme` 새 폴더를 만들고,
-     64비트면 `x64\MessengerTheme.dll`을, 32비트면 `x86\MessengerTheme.dll`을
-     `plugins\MessengerTheme\MessengerTheme.dll`로 복사한 뒤 재시작합니다.
-     * 중요: 폴더 이름(`MessengerTheme`)과 파일 이름(`MessengerTheme.dll`)이
-       반드시 일치해야 합니다 (단, v7.5.9 이하 구버전은 하위 폴더 없이 plugins\MessengerTheme.dll에 직접 복사하며 자동 설치 배치 파일은 두 구조를 자동 감지합니다).
+ [방법 B — 수동 1파일 복사]
+  1) ZIP 압축 해제 전 ZIP 우클릭 -> [속성] -> [차단 해제(Unblock)] 체크 후 [적용].
+  2) Notepad++ **v7.6 이상**: `plugins\MessengerTheme\MessengerTheme.dll` 로 복사
+     Notepad++ **v7.5.9 이하(v7.3.2 등)**: 하위 폴더 없이 `plugins\MessengerTheme.dll` 로 복사
 
-3. 기본 단축키 및 사내메신저 강조 문법 (왼쪽 Ctrl + 왼쪽 Alt 기준)
+4. 진단 로그(`MessengerTheme_trace.log`) 확인 방법
+--------------------------------------------------------------------------------
+ - 플러그인이 로드되는 즉시(`LoadLibrary` 단계부터) DLL과 같은 폴더에
+   `MessengerTheme_trace.log` 파일이 자동 생성됩니다
+   (예: `<Notepad++ 폴더>\plugins\MessengerTheme_trace.log`, 쓰기 권한이 없는 폴더면
+   `%TEMP%\MessengerTheme_trace.log`).
+ - Notepad++ 안에서는 `[플러그인 -> 사내메신저 테마 -> 진단 로그 열기]` 메뉴로 바로 열 수 있으며,
+   만약 오류창이 뜬 경우에는 동봉된 **`collect_diag_log.bat`**을 더블클릭하면 Rust/Python 없이
+   모든 경로의 로그와 환경 정보를 `MessengerTheme_diag_report.txt`로 한 번에 추출해 메모장으로 열어 줍니다.
+
+5. 기본 단축키 (왼쪽 Ctrl + 왼쪽 Alt 기준)
 --------------------------------------------------------------------------------
  * Ctrl + Alt + 1 : (( 내용 ))    -> 파란색 텍스트 (안쪽 앞뒤 공백 1칸 필수)
  * Ctrl + Alt + 2 : [[ 내용 ]]    -> 빨간색 텍스트 (안쪽 앞뒤 공백 1칸 필수)
@@ -41,31 +57,3 @@
  * Ctrl + Alt + 5 : **내용**      -> 굵은 볼드체 (안쪽 공백 무관, 색상과 중첩 가능)
  * Ctrl + Alt + 6 : 기호 제외 순수 텍스트 복사 -> 강조 기호를 뺀 텍스트만 복사
    (일반 Ctrl + C 복사 시에는 사내메신저 전송용 원본 기호가 그대로 유지됩니다!)
-
-4. 플러그인 메뉴 및 실시간 설정(MessengerTheme.ini) 변경
---------------------------------------------------------------------------------
- - 상단 메뉴 [플러그인(Plugins) -> 사내메신저 테마 (MessengerTheme)]에서:
-   * 실시간 강조 테마 활성화 (켜기/끄기)
-   * 기호 표시 모드 전환 (스마트/항상숨김/현재줄)
-     (항상표시 모드는 MessengerTheme.ini에서 reveal_mode=always로 설정 가능)
-   * 공백 누락 오타 점선 힌트 켜기/끄기
-   * 설정 파일 열기 (MessengerTheme.ini) -> 색상 RGB·글자 크기·여러 줄 강조 등을
-     수정한 뒤 Ctrl+S로 저장하면 재시작 없이 즉시 화면에 반영됩니다!
-
-5. 필수 확인 주의사항
---------------------------------------------------------------------------------
- - [설정(Settings) -> 스타일 설정...(Style Configurator...) -> Global Styles ->
-   Global override]에서 [전경색 사용]과 [글꼴 크기 사용]이 체크되어 있으면 강조
-   색상·크기가 덮어써지므로 반드시 체크 해제해 주세요.
- - 오른쪽 Alt 키는 한국어 키보드에서 [한/영] 전환 키이므로 단축키 사용 시
-   [왼쪽 Ctrl + 왼쪽 Alt + 숫자 1~6]을 눌러 주세요.
- - 2MB를 초과하는 대용량 로그는 열기 속도 보호를 위해 자동 서식이 생략되며,
-   단축키(Ctrl+Alt+1~5)나 플러그인 메뉴를 누르면 해당 탭에서 즉시 활성화됩니다.
-
-6. 제거 방법 및 소스 코드 재빌드 (개발자용)
---------------------------------------------------------------------------------
- - 제거: Notepad++ 종료 후 `uninstall_messenger_theme.bat` 실행(또는
-   `plugins\MessengerTheme` 폴더 삭제).
- - 소스 빌드 (`rust_src/` 폴더, 외부 크레이트 의존성 0개):
-   `cargo build --release --lib --target x86_64-pc-windows-gnu`
-   `cargo build --release --lib --target i686-pc-windows-gnu`

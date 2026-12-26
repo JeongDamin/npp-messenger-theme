@@ -1,6 +1,6 @@
 //! Core domain constants, Scintilla 5 / Notepad++ v8.7.9 message IDs, and persistent `.ini` configuration.
 
-pub const PLUGIN_VERSION: &str = "4.2.0";
+pub const PLUGIN_VERSION: &str = "4.2.4";
 
 pub const FLAG_NONE: u8 = 0;
 pub const FLAG_BLUE: u8 = 1 << 0;
@@ -155,6 +155,7 @@ pub struct PluginConfig {
     pub allow_multiline: bool,
     pub permanent_delete_markers: bool,
     pub auto_word_expand: bool,
+    pub debug_log: bool,
     pub max_auto_style_bytes: usize,
     pub light_blue_rgb: (u8, u8, u8),
     pub light_red_rgb: (u8, u8, u8),
@@ -175,6 +176,7 @@ impl Default for PluginConfig {
             allow_multiline: false,
             permanent_delete_markers: false,
             auto_word_expand: true,
+            debug_log: false,
             max_auto_style_bytes: DEFAULT_MAX_AUTO_STYLE_BYTES,
             light_blue_rgb: DEFAULT_LIGHT_BLUE_RGB,
             light_red_rgb: DEFAULT_LIGHT_RED_RGB,
@@ -242,6 +244,7 @@ impl PluginConfig {
                     cfg.permanent_delete_markers = parse_bool(val, cfg.permanent_delete_markers)
                 }
                 "auto_word_expand" => cfg.auto_word_expand = parse_bool(val, cfg.auto_word_expand),
+                "debug_log" => cfg.debug_log = parse_bool(val, cfg.debug_log),
                 "max_auto_style_bytes" => {
                     if let Ok(n) = val.parse::<usize>() {
                         cfg.max_auto_style_bytes = n.max(65_536);
@@ -269,6 +272,7 @@ impl PluginConfig {
             "allow_multiline" => Some(u8::from(self.allow_multiline).to_string()),
             "permanent_delete_markers" => Some(u8::from(self.permanent_delete_markers).to_string()),
             "auto_word_expand" => Some(u8::from(self.auto_word_expand).to_string()),
+            "debug_log" => Some(u8::from(self.debug_log).to_string()),
             "max_auto_style_bytes" => Some(self.max_auto_style_bytes.to_string()),
             "light_blue_rgb" => Some(format!("{},{},{}", self.light_blue_rgb.0, self.light_blue_rgb.1, self.light_blue_rgb.2)),
             "light_red_rgb" => Some(format!("{},{},{}", self.light_red_rgb.0, self.light_red_rgb.1, self.light_red_rgb.2)),
@@ -297,7 +301,7 @@ impl PluginConfig {
         } else {
             "\r\n"
         };
-        let known_keys: [&str; 15] = [
+        let known_keys: [&str; 16] = [
             "enabled",
             "reveal_mode",
             "large_font_delta",
@@ -305,6 +309,7 @@ impl PluginConfig {
             "allow_multiline",
             "permanent_delete_markers",
             "auto_word_expand",
+            "debug_log",
             "max_auto_style_bytes",
             "light_blue_rgb",
             "light_red_rgb",
@@ -314,7 +319,7 @@ impl PluginConfig {
             "dark_dim_rgb",
             "warn_amber_rgb",
         ];
-        let mut seen = [false; 15];
+        let mut seen = [false; 16];
         let mut out_lines: Vec<String> = Vec::new();
         let mut has_section = false;
         let mut in_target_section = true;
@@ -423,6 +428,8 @@ impl PluginConfig {
              permanent_delete_markers={perm}\r\n\
              ; 드래그 선택 없이 커서가 단어에 닿아 있을 때 자동 단어 감싸기 (1=켜짐, 0=꺼짐)\r\n\
              auto_word_expand={word}\r\n\
+             ; 실시간 상세 진단 로그 기록 (0=기동/예외만 기록, 1=모든 이벤트 상세 기록)\r\n\
+             debug_log={dbg}\r\n\
              ; 대용량 텍스트(.txt) 자동 열기 시 자동 서식 최대 바이트 (기본 2097152 = 2MB)\r\n\
              max_auto_style_bytes={max_b}\r\n\
              light_blue_rgb={lb0},{lb1},{lb2}\r\n\
@@ -440,6 +447,7 @@ impl PluginConfig {
             ml = u8::from(self.allow_multiline),
             perm = u8::from(self.permanent_delete_markers),
             word = u8::from(self.auto_word_expand),
+            dbg = u8::from(self.debug_log),
             max_b = self.max_auto_style_bytes,
             lb0 = self.light_blue_rgb.0, lb1 = self.light_blue_rgb.1, lb2 = self.light_blue_rgb.2,
             lr0 = self.light_red_rgb.0, lr1 = self.light_red_rgb.1, lr2 = self.light_red_rgb.2,
@@ -592,7 +600,7 @@ pub const MT_IPC_RELOAD_CONFIG: i32 = 2;
 pub const MT_IPC_SET_ENABLED: i32 = 3;
 pub const MT_IPC_RUN_SHORTCUT: i32 = 4;
 pub const MT_IPC_GET_WARN_INDICATOR_ID: i32 = 5;
-pub const MT_PLUGIN_VERSION_HEX: u32 = 0x0004_0203;
+pub const MT_PLUGIN_VERSION_HEX: u32 = 0x0004_0204;
 
 pub const STATUSBAR_DOC_TYPE: usize = 0;
 

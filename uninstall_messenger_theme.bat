@@ -64,6 +64,12 @@ set "DEST_DIR=%NPP_DIR%\plugins\MessengerTheme"
 set "DEST_DLL=%DEST_DIR%\MessengerTheme.dll"
 set "FLAT_DLL=%NPP_DIR%\plugins\MessengerTheme.dll"
 
+if defined APPDATA (
+    if exist "%APPDATA%\Notepad++\plugins\MessengerTheme.dll" del /F /Q "%APPDATA%\Notepad++\plugins\MessengerTheme.dll" >nul 2>&1
+    if exist "%APPDATA%\Notepad++\plugins\MessengerTheme\MessengerTheme.dll" del /F /Q "%APPDATA%\Notepad++\plugins\MessengerTheme\MessengerTheme.dll" >nul 2>&1
+    if exist "%APPDATA%\Notepad++\plugins\MessengerTheme" rmdir "%APPDATA%\Notepad++\plugins\MessengerTheme" >nul 2>&1
+)
+
 if exist "%FLAT_DLL%" del /F /Q "%FLAT_DLL%" >nul 2>&1
 if not exist "%DEST_DLL%" goto :after_del_dll
 del /F /Q "%DEST_DLL%" >nul 2>&1
