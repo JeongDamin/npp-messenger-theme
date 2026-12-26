@@ -62,10 +62,12 @@ exit /b 2
 :got_npp_dir
 set "DEST_DIR=%NPP_DIR%\plugins\MessengerTheme"
 set "DEST_DLL=%DEST_DIR%\MessengerTheme.dll"
+set "FLAT_DLL=%NPP_DIR%\plugins\MessengerTheme.dll"
 
+if exist "%FLAT_DLL%" del /F /Q "%FLAT_DLL%" >nul 2>&1
 if not exist "%DEST_DLL%" goto :after_del_dll
 del /F /Q "%DEST_DLL%" >nul 2>&1
-if not exist "%DEST_DLL%" goto :after_del_dll
+if not exist "%DEST_DLL%" if not exist "%FLAT_DLL%" goto :after_del_dll
 echo [제거 실패] Notepad++를 먼저 종료하거나 관리자 권한으로 다시 실행해 주세요.
 if "%SILENT%"=="0" pause
 popd >nul 2>&1

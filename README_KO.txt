@@ -1,5 +1,5 @@
 ﻿================================================================================
- Notepad++ 사내메신저 실시간 강조 테마 (MessengerTheme.dll v4.2.2 — Native Rust)
+ Notepad++ 사내메신저 실시간 강조 테마 (MessengerTheme.dll v4.2.3 — Native Rust)
 ================================================================================
 
 1. 핵심 특징 (외부 설치 0개 · 초저지연 Native DLL)
@@ -30,7 +30,7 @@
      64비트면 `x64\MessengerTheme.dll`을, 32비트면 `x86\MessengerTheme.dll`을
      `plugins\MessengerTheme\MessengerTheme.dll`로 복사한 뒤 재시작합니다.
      * 중요: 폴더 이름(`MessengerTheme`)과 파일 이름(`MessengerTheme.dll`)이
-       반드시 일치해야 Notepad++가 플러그인을 로드합니다.
+       반드시 일치해야 합니다 (단, v7.5.9 이하 구버전은 하위 폴더 없이 plugins\MessengerTheme.dll에 직접 복사하며 자동 설치 배치 파일은 두 구조를 자동 감지합니다).
 
 3. 기본 단축키 및 사내메신저 강조 문법 (왼쪽 Ctrl + 왼쪽 Alt 기준)
 --------------------------------------------------------------------------------

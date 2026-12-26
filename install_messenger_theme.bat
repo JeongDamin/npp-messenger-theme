@@ -25,7 +25,7 @@ goto :parse_args
 :args_done
 
 echo ============================================================================
-echo  [Notepad++ 사내메신저 실시간 강조 테마 v4.2.2 - 무의존성 Native Rust 플러그인]
+echo  [Notepad++ 사내메신저 실시간 강조 테마 v4.2.3 - 무의존성 Native Rust 플러그인]
 echo ============================================================================
 echo.
 
@@ -129,8 +129,21 @@ popd >nul 2>&1
 exit /b 3
 :src_ok
 
-set "DEST_DIR=%NPP_DIR%\plugins\MessengerTheme"
-set "DEST_DLL=%DEST_DIR%\MessengerTheme.dll"
+set "LEGACY_FLAT=0"
+if exist "%NPP_DIR%\plugins\mimeTools.dll" set "LEGACY_FLAT=1"
+if exist "%NPP_DIR%\plugins\NppConverter.dll" set "LEGACY_FLAT=1"
+if exist "%NPP_DIR%\plugins\NppExport.dll" set "LEGACY_FLAT=1"
+
+if "%LEGACY_FLAT%"=="1" (
+    set "DEST_DIR=%NPP_DIR%\plugins"
+    set "DEST_DLL=%NPP_DIR%\plugins\MessengerTheme.dll"
+    if exist "%NPP_DIR%\plugins\MessengerTheme\MessengerTheme.dll" del /F /Q "%NPP_DIR%\plugins\MessengerTheme\MessengerTheme.dll" >nul 2>&1
+    if exist "%NPP_DIR%\plugins\MessengerTheme" rmdir "%NPP_DIR%\plugins\MessengerTheme" >nul 2>&1
+) else (
+    set "DEST_DIR=%NPP_DIR%\plugins\MessengerTheme"
+    set "DEST_DLL=%NPP_DIR%\plugins\MessengerTheme\MessengerTheme.dll"
+    if exist "%NPP_DIR%\plugins\MessengerTheme.dll" del /F /Q "%NPP_DIR%\plugins\MessengerTheme.dll" >nul 2>&1
+)
 
 if not exist "%DEST_DIR%" mkdir "%DEST_DIR%" 2>nul
 

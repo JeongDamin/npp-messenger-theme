@@ -1073,20 +1073,24 @@ pub mod imp {
             if let Some(cached) = CACHED_THEME_COLORS.get() {
                 return cached;
             }
-            let bg_cref = if self.npp_hwnd != 0 {
+            let mut bg_cref = if self.npp_hwnd != 0 {
                 // SAFETY: Valid Notepad++ main window message.
                 let c = unsafe { SendMessageW(self.npp_hwnd, NPPM_GETEDITORDEFAULTBACKGROUNDCOLOR, 0, 0) };
                 if c >= 0 { c } else { self.call(SCI_STYLEGETBACK, 32, 0) }
             } else {
                 self.call(SCI_STYLEGETBACK, 32, 0)
             };
-            let fg_cref = if self.npp_hwnd != 0 {
+            let mut fg_cref = if self.npp_hwnd != 0 {
                 // SAFETY: Valid Notepad++ main window message.
                 let c = unsafe { SendMessageW(self.npp_hwnd, NPPM_GETEDITORDEFAULTFOREGROUNDCOLOR, 0, 0) };
                 if c >= 0 { c } else { self.call(SCI_STYLEGETFORE, 32, 0) }
             } else {
                 self.call(SCI_STYLEGETFORE, 32, 0)
             };
+            if bg_cref == fg_cref {
+                bg_cref = self.call(SCI_STYLEGETBACK, 32, 0);
+                fg_cref = self.call(SCI_STYLEGETFORE, 32, 0);
+            }
             let pair = (colorref_to_rgb(bg_cref), colorref_to_rgb(fg_cref));
             if self.npp_hwnd != 0 {
                 CACHED_THEME_COLORS.set(Some(pair));
