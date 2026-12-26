@@ -25,7 +25,7 @@ goto :parse_args
 :args_done
 
 echo ============================================================================
-echo  [Notepad++ 사내메신저 실시간 강조 테마 v4.2.5 - 무의존성 Native Rust 플러그인]
+echo  [Notepad++ 사내메신저 실시간 강조 테마 v4.2.6 - 무의존성 Native Rust 플러그인]
 echo ============================================================================
 echo.
 
@@ -174,7 +174,7 @@ exit /b 5
 
 del /F /Q "%DEST_DLL%:Zone.Identifier" >nul 2>&1
 
-echo [설치 완료 - v4.2.5]
+echo [설치 완료 - v4.2.6]
 echo   - 대상 Notepad++ : %NPP_EXE% (감지 아키텍처: %ARCH%)
 echo   - 설치된 플러그인: %DEST_DLL%
 echo   - 진단 로그 위치 : %DEST_DIR%\MessengerTheme_trace.log (읽기 전용 폴더인 경우 %%TEMP%%\MessengerTheme_trace.log)

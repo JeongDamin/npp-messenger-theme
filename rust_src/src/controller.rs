@@ -116,7 +116,17 @@ impl MessengerController {
             .rsplit(['\\', '/'])
             .next()
             .unwrap_or(filename_lower);
-        !base.contains('.')
+        let Some((_, ext)) = base.rsplit_once('.') else {
+            return true;
+        };
+        !matches!(
+            ext,
+            "log" | "md" | "markdown" | "ini" | "cfg" | "conf" | "json" | "jsonl"
+                | "csv" | "tsv" | "xml" | "yml" | "yaml" | "toml" | "html" | "htm"
+                | "css" | "js" | "jsx" | "ts" | "tsx" | "py" | "rs" | "c" | "cpp"
+                | "cc" | "h" | "hpp" | "java" | "kt" | "cs" | "go" | "rb" | "php"
+                | "sql" | "bat" | "cmd" | "ps1" | "sh" | "reg" | "diff" | "patch"
+        )
     }
 
     fn set_status_dedup(&mut self, ed: &mut impl EditorOps, msg: &str) {
@@ -773,6 +783,10 @@ impl MessengerController {
             return;
         }
 
+        // Hardware truth check: did Notepad++ (`activateBuffer` / `defineDocType` / `SCI_STYLECLEARALL`)
+        // reset our custom style slots `61..=73` on this Scintilla HWND while we were in another tab or window?
+        let hwnd_styles_wiped = !ed.are_custom_styles_intact();
+
         // Check existing line-indexed cache for `(buffer_id, view_slot)`
         let cache_pos = self.caches.iter().position(|c| c.key == key);
         let mut need_full_rebuild = force_full || cache_pos.is_none();
@@ -784,13 +798,13 @@ impl MessengerController {
                 || c.eff_cp != eff_cp
                 || (doc_ptr != 0 && c.doc_ptr != doc_ptr)
                 || (c.pending_edit.is_none() && c.index.byte_len() != doc_len)
+                || (hwnd_styles_wiped && c.pending_edit.is_some())
             {
                 need_full_rebuild = true;
             }
-            if c.theme_sig != theme_sig {
+            if c.theme_sig != theme_sig || hwnd_styles_wiped {
                 ed.configure_styles(&self.config, self.warn_indic_id);
                 styles_configured = true;
-                // If warn_missing_space or allow_multiline changed, or reveal_mode changed alongside a pending edit, rebuild cleanly!
                 if c.theme_sig.warn_missing_space != theme_sig.warn_missing_space
                     || c.theme_sig.allow_multiline != theme_sig.allow_multiline
                     || (c.theme_sig.reveal_mode != theme_sig.reveal_mode && c.pending_edit.is_some())
@@ -915,7 +929,45 @@ impl MessengerController {
                     }
                 }
             } else {
-                // Zero-edit UI tick (cursor move, selection drag, scroll, or `pre_end_styled` LexNull wipe)!
+                // Zero-edit UI tick (tab switch return, Alt+Tab window focus return, cursor move, or scroll)!
+                let doc_styles_wiped = hwnd_styles_wiped
+                    || self.caches[cidx]
+                        .index
+                        .first_span_marker_offset()
+                        .is_some_and(|off| {
+                            off < doc_len && !matches!(ed.style_at(off), STYLE_HIDDEN | STYLE_DIM_MARKER)
+                        });
+                if doc_styles_wiped {
+                    // Notepad++ / LexNull wiped style slots or character style bytes while switching tabs/windows:
+                    // repaint the entire document `[0..lc)` directly from our cached `ChunkedDocIndex` in ONE pass!
+                    let lc = self.caches[cidx].index.line_count();
+                    let mut new_revealed = Vec::new();
+                    Self::emit_line_range_from_index(
+                        ed,
+                        &self.caches[cidx].index,
+                        0,
+                        lc,
+                        active_line,
+                        caret_pos as isize,
+                        sel_s as isize,
+                        sel_e as isize,
+                        self.config.reveal_mode,
+                        self.config.warn_missing_space,
+                        self.warn_indic_id,
+                        &mut self.scratch_runs,
+                        &mut self.scratch_styles,
+                        &mut self.scratch_abs_spans,
+                        &mut new_revealed,
+                    );
+                    new_revealed.sort_unstable();
+                    new_revealed.dedup();
+                    self.caches[cidx].revealed_lines = new_revealed;
+                    self.shrink_scratch_buffers();
+                    ed.seal_end_styled(doc_len);
+                    Self::suppress_hidden_brace_highlight(ed, caret_pos, doc_len);
+                    self.emit_enabled_status(ed);
+                    return;
+                }
                 let reveal_mode_changed = prev_theme_sig.reveal_mode != theme_sig.reveal_mode;
                 let mut prev_rev = core::mem::take(&mut self.caches[cidx].revealed_lines);
                 for (si, sib) in self.caches.iter_mut().enumerate() {

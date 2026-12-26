@@ -1,6 +1,6 @@
 //! Core domain constants, Scintilla 5 / Notepad++ message IDs, and persistent `.ini` configuration.
 
-pub const PLUGIN_VERSION: &str = "4.2.5";
+pub const PLUGIN_VERSION: &str = "4.2.6";
 
 pub const FLAG_NONE: u8 = 0;
 pub const FLAG_BLUE: u8 = 1 << 0;
@@ -293,7 +293,7 @@ impl PluginConfig {
     /// Seamlessly upgrades pre-v4.2.5 auto-generated INI files that still hold the old built-in defaults
     /// (`0,74,173` / `212,42,32`) to the exact corporate messenger palette (`#0000FF` / `#FF0000`).
     pub fn migrate_pre_v425_defaults(&mut self, raw_ini_text: &str) -> bool {
-        if raw_ini_text.contains("v4.2.5") && raw_ini_text.contains("color_bold=") {
+        if (raw_ini_text.contains("v4.2.5") || raw_ini_text.contains("v4.2.6")) && raw_ini_text.contains("color_bold=") {
             return false;
         }
         let mut changed = !raw_ini_text.contains("color_bold=");
@@ -627,6 +627,7 @@ pub const SCI_SETTARGETRANGE: u32 = 2686;
 pub const SCN_STYLENEEDED: u32 = 2000;
 pub const SCN_UPDATEUI: u32 = 2007;
 pub const SCN_MODIFIED: u32 = 2008;
+pub const SCN_FOCUSIN: u32 = 2028;
 
 pub const SC_MOD_INSERTTEXT: i32 = 0x1;
 pub const SC_MOD_DELETETEXT: i32 = 0x2;
@@ -664,7 +665,7 @@ pub const MT_IPC_RELOAD_CONFIG: i32 = 2;
 pub const MT_IPC_SET_ENABLED: i32 = 3;
 pub const MT_IPC_RUN_SHORTCUT: i32 = 4;
 pub const MT_IPC_GET_WARN_INDICATOR_ID: i32 = 5;
-pub const MT_PLUGIN_VERSION_HEX: u32 = 0x0004_0205;
+pub const MT_PLUGIN_VERSION_HEX: u32 = 0x0004_0206;
 
 pub const STATUSBAR_DOC_TYPE: usize = 0;
 
@@ -674,12 +675,14 @@ pub const L_PYTHON: i32 = 22;
 
 pub const NPPN_READY: u32 = 1001;
 pub const NPPN_TBMODIFICATION: u32 = 1002;
+pub const NPPN_FILEOPENED: u32 = 1004;
 pub const NPPN_FILECLOSED: u32 = 1005;
 pub const NPPN_FILESAVED: u32 = 1008;
 pub const NPPN_SHUTDOWN: u32 = 1009;
 pub const NPPN_BUFFERACTIVATED: u32 = 1010;
 pub const NPPN_LANGCHANGED: u32 = 1011;
 pub const NPPN_WORDSTYLESUPDATED: u32 = 1012;
+pub const NPPN_SNAPSHOTDIRTYFILELOADED: u32 = 1026;
 pub const NPPN_DARKMODECHANGED: u32 = 1027;
 pub const NPPN_CMDLINEPLUGINMSG: u32 = 1028;
 pub const NPPN_GLOBALMODIFIED: u32 = 1030;

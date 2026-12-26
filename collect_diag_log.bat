@@ -20,7 +20,7 @@ goto :parse_args
 
 set "REPORT=%~dp0MessengerTheme_diag_report.txt"
 echo ============================================================================ > "%REPORT%"
-echo  MessengerTheme v4.2.5 독립 진단 리포트 (Rust/Python 실행 불필요) >> "%REPORT%"
+echo  MessengerTheme v4.2.6 독립 진단 리포트 (Rust/Python 실행 불필요) >> "%REPORT%"
 echo ============================================================================ >> "%REPORT%"
 echo 생성 시각: %DATE% %TIME% >> "%REPORT%"
 echo OS 아키텍처: PROCESSOR_ARCHITECTURE=%PROCESSOR_ARCHITECTURE% / WOW64=%PROCESSOR_ARCHITEW6432% >> "%REPORT%"
@@ -76,7 +76,7 @@ if defined TEMP call :append_log "%TEMP%\MessengerTheme_trace.log"
 
 if not "%FOUND_LOG%"=="0" goto :after_not_found
 echo [안내] 아직 생성된 MessengerTheme_trace.log 파일을 찾지 못했습니다. >> "%REPORT%"
-echo   - v4.2.5 DLL로 교체한 뒤 Notepad++를 한 번 실행해 주세요. >> "%REPORT%"
+echo   - v4.2.6 DLL로 교체한 뒤 Notepad++를 한 번 실행해 주세요. >> "%REPORT%"
 echo   - 그래도 로그가 없다면 DLL 우클릭 [속성 - 차단 해제] 여부와 x86/x64 비트 일치 여부를 확인해 주세요. >> "%REPORT%"
 :after_not_found
 

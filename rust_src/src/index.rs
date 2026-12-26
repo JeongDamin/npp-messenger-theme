@@ -124,6 +124,23 @@ const _: () = assert!(core::mem::size_of::<InlineSpans>() == 24);
 
 impl InlineSpans {
     #[inline]
+    pub fn first_rel_o_start(&self) -> Option<usize> {
+        match self {
+            InlineSpans::Empty => None,
+            InlineSpans::One(sp) => Some(sp.o_start as usize),
+            InlineSpans::Tiny { count, spans } => {
+                if *count > 0 {
+                    Some(spans[0].o_start())
+                } else {
+                    None
+                }
+            }
+            InlineSpans::Many(sl) => sl.first().map(|s| s.o_start as usize),
+            InlineSpans::ManyLarge(sl) => sl.first().map(|s| s.o_start),
+        }
+    }
+
+    #[inline]
     pub fn from_abs_slice(abs_spans: &[Span], line_start: usize) -> Self {
         match abs_spans.len() {
             0 => InlineSpans::Empty,
@@ -374,6 +391,28 @@ pub struct ChunkedDocIndex {
 /// Zero-intermediate-Vec streaming builder for `ChunkedDocIndex`.
 /// Directly populates 256-line `LineBlock`s during a single `LineIter` pass without allocating
 /// a flat 100k-element `Vec<CachedLine>` or moving elements a second time.
+impl ChunkedDocIndex {
+    /// Returns the document byte offset of the very first span's opening marker (`o_start`), if any.
+    /// Used as an $O(1)$ hardware probe to detect when Notepad++/Scintilla (`SCI_STYLECLEARALL` / `LexNull`)
+    /// wiped per-character style bytes back to `0` while keeping `endStyled == doc_len`.
+    pub fn first_span_marker_offset(&self) -> Option<usize> {
+        let mut byte_acc = 0usize;
+        for blk in &self.blocks {
+            if blk.span_lines == 0 {
+                byte_acc += blk.total_bytes;
+                continue;
+            }
+            for ln in &blk.lines {
+                if let Some(rel_os) = ln.rel_spans.first_rel_o_start() {
+                    return Some(byte_acc + rel_os);
+                }
+                byte_acc += ln.byte_len;
+            }
+        }
+        None
+    }
+}
+
 pub struct ChunkedDocIndexBuilder {
     blocks: Vec<LineBlock>,
     cur_lines: Vec<CachedLine>,

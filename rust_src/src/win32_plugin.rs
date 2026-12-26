@@ -1777,6 +1777,11 @@ pub mod imp {
             self.call(SCI_INDICATORVALUEAT, indic_id, pos as isize) as i32
         }
 
+        #[inline]
+        fn are_custom_styles_intact(&self) -> bool {
+            self.call(SCI_STYLEGETVISIBLE, STYLE_HIDDEN as usize, 0) == 0
+        }
+
         fn theme_bg_fg(&self) -> ((u8, u8, u8), (u8, u8, u8)) {
             if let Some(cached) = CACHED_THEME_COLORS.get() {
                 return cached;
@@ -2420,6 +2425,48 @@ pub mod imp {
     }
 
     const MAX_DEFERRED_MOD_EVENTS: usize = 4096;
+    const FOCUS_RECHECK_TIMER_ID: usize = 0x4D54_5246;
+    static FOCUS_TIMER_ARMED_HWND: AtomicIsize = AtomicIsize::new(0);
+
+    extern "system" fn focus_recheck_timer_proc(hwnd: isize, _msg: u32, id_event: usize, _time: u32) {
+        let _guard = PluginCallGuard::enter(310);
+        FOCUS_TIMER_ARMED_HWND.store(0, Ordering::Release);
+        // SAFETY: Disarms one-shot Win32 timer immediately.
+        unsafe {
+            let _ = KillTimer(hwnd, id_event);
+        }
+        with_host_reentrant_safe(|host| {
+            if !host.ready {
+                return;
+            }
+            CACHED_THEME_COLORS.set(None);
+            host.invalidate_fname_cache();
+            host.sync_both_views(false);
+        });
+    }
+
+    fn schedule_focus_recheck_timer(npp_hwnd: isize) {
+        if npp_hwnd == 0 {
+            return;
+        }
+        FOCUS_TIMER_ARMED_HWND.store(npp_hwnd, Ordering::Release);
+        // SAFETY: Arms/resets a 25ms one-shot Win32 timer on Notepad++ main HWND so any post-SCN_FOCUSIN
+        // or post-NPPN_BUFFERACTIVATED style reset inside Notepad++ (`checkModifiedDocument` / `activateBuffer`)
+        // is automatically detected and healed without requiring a keystroke or click.
+        unsafe {
+            let _ = SetTimer(npp_hwnd, FOCUS_RECHECK_TIMER_ID, 25, Some(focus_recheck_timer_proc));
+        }
+    }
+
+    fn disarm_focus_recheck_timer() {
+        let hwnd = FOCUS_TIMER_ARMED_HWND.swap(0, Ordering::AcqRel);
+        if hwnd != 0 {
+            // SAFETY: Valid HWND on main UI thread during `NPPN_SHUTDOWN`.
+            unsafe {
+                let _ = KillTimer(hwnd, FOCUS_RECHECK_TIMER_ID);
+            }
+        }
+    }
 
     thread_local! {
         static IN_DISPATCH: Cell<bool> = const { Cell::new(false) };
@@ -2572,9 +2619,11 @@ pub mod imp {
                                 host.sync_for_hwnd(hwnd_from, force);
                             }
                             DeferredEvent::NppBufferActivated => {
+                                CACHED_THEME_COLORS.set(None);
                                 host.invalidate_fname_cache();
                                 host.ctrl.clear_status_cache();
-                                host.sync_active(false);
+                                host.sync_both_views(false);
+                                schedule_focus_recheck_timer(host.npp.npp_handle);
                             }
                         }
                     }
@@ -2968,7 +3017,7 @@ pub mod imp {
                             });
                         }
                     });
-                } else if code == NPPN_BUFFERACTIVATED {
+                } else if matches!(code, NPPN_BUFFERACTIVATED | NPPN_LANGCHANGED | NPPN_FILEOPENED | NPPN_SNAPSHOTDIRTYFILELOADED | SCN_FOCUSIN) {
                     DEFERRED_QUEUE.with(|q| {
                         let mut qb = q.borrow_mut();
                         if qb.len() < 32 {
@@ -2995,13 +3044,24 @@ pub mod imp {
                     #[cfg(feature = "e2e-selftest")]
                     crate::e2e_selftest::schedule_if_requested(host.npp.npp_handle);
                 }
-                NPPN_BUFFERACTIVATED | NPPN_LANGCHANGED => {
+                NPPN_BUFFERACTIVATED | NPPN_LANGCHANGED | NPPN_FILEOPENED | NPPN_SNAPSHOTDIRTYFILELOADED => {
                     if !host.ready {
                         return;
                     }
+                    CACHED_THEME_COLORS.set(None);
                     host.invalidate_fname_cache();
                     host.ctrl.clear_status_cache();
-                    host.sync_active(false);
+                    host.sync_both_views(false);
+                    schedule_focus_recheck_timer(host.npp.npp_handle);
+                }
+                SCN_FOCUSIN => {
+                    if !host.ready {
+                        return;
+                    }
+                    CACHED_THEME_COLORS.set(None);
+                    host.invalidate_fname_cache();
+                    host.sync_both_views(false);
+                    schedule_focus_recheck_timer(host.npp.npp_handle);
                 }
                 NPPN_WORDSTYLESUPDATED | NPPN_DARKMODECHANGED | NPPN_GLOBALMODIFIED => {
                     if !host.ready {
@@ -3066,6 +3126,7 @@ pub mod imp {
                 }
                 NPPN_SHUTDOWN => {
                     diag_log_step(800, b"NPPN_SHUTDOWN start", true);
+                    disarm_focus_recheck_timer();
                     host.ready = false;
                     host.invalidate_fname_cache();
                     host.slot_last_buf = [(0, 0); 2];
@@ -3089,11 +3150,13 @@ pub mod imp {
                     if (updated & RELEVANT_UI_MASK) == 0 {
                         if let Some(slot) = host.slot_from_hwnd(nmhdr.hwnd_from) {
                             let view = host.views[slot as usize];
-                            let dptr = view.doc_pointer();
-                            let dlen = view.doc_len();
-                            let estyled = view.end_styled();
-                            if host.ctrl.can_skip_non_content_updateui_by_slot(slot, dptr, dlen, estyled) {
-                                return;
+                            if view.are_custom_styles_intact() {
+                                let dptr = view.doc_pointer();
+                                let dlen = view.doc_len();
+                                let estyled = view.end_styled();
+                                if host.ctrl.can_skip_non_content_updateui_by_slot(slot, dptr, dlen, estyled) {
+                                    return;
+                                }
                             }
                         }
                     }

@@ -210,8 +210,8 @@ mod qa_unit_tests {
 
     #[test]
     fn e2_communication_info_abi_and_version_sync() {
-        assert_eq!(PLUGIN_VERSION, "4.2.5");
-        assert_eq!(MT_PLUGIN_VERSION_HEX, 0x0004_0205);
+        assert_eq!(PLUGIN_VERSION, "4.2.6");
+        assert_eq!(MT_PLUGIN_VERSION_HEX, 0x0004_0206);
         #[cfg(target_pointer_width = "64")]
         assert_eq!(core::mem::size_of::<crate::win32_plugin::CommunicationInfo>(), 24);
         #[cfg(target_pointer_width = "32")]
@@ -281,5 +281,41 @@ mod qa_unit_tests {
         assert_eq!(mig_cfg.light_red_rgb, (255, 0, 0));
         assert!(mig_cfg.color_bold);
         assert_eq!(mig_cfg.reveal_mode, RevealMode::Never);
+    }
+
+    #[test]
+    fn e6_tab_and_window_focus_return_heals_wiped_styles_and_large_font() {
+        let mut ctrl = MessengerController::new(PluginConfig::default());
+        let key = ViewCacheKey { buffer_id: 31, view_slot: 0 };
+        let mut ed = MockEditor::new(b"(( blue )) ((( bigblue ))) [[ red ]]\r\n", 65001);
+        ed.set_sel(30, 30);
+        ctrl.sync_view(&mut ed, key, L_TEXT, "2026.12.26 업무메모", true);
+
+        assert!(!ed.style_visible[STYLE_HIDDEN as usize]);
+        assert_eq!(ed.style_fore[STYLE_BLUE as usize], (0, 0, 255));
+        assert_eq!(ed.style_size[STYLE_BLUE_LARGE_UL as usize], 13);
+        assert_eq!(ed.style_at(0), STYLE_HIDDEN);
+        assert_eq!(ed.style_at(3), STYLE_BLUE);
+        assert_eq!(ed.style_at(15), STYLE_BLUE_LARGE_UL);
+
+        // Simulate Notepad++ `activateBuffer` / `SCI_STYLECLEARALL` + `LexNull` wiping both ViewStyle AND Document style bytes!
+        ed.style_visible = [true; 256];
+        ed.style_fore = [(0, 0, 0); 256];
+        ed.style_bold = [false; 256];
+        ed.style_size = [10; 256];
+        ed.styles.fill(0);
+        ed.end_styled_pos = ed.buf.len(); // LexNull sets endStyled = doc_len!
+
+        // Returning from another tab or window calls `sync_view(..., force_full = false)`!
+        ctrl.sync_view(&mut ed, key, L_TEXT, "2026.12.26 업무메모", false);
+
+        assert!(!ed.style_visible[STYLE_HIDDEN as usize], "STYLE_HIDDEN visibility must be restored to false");
+        assert_eq!(ed.style_fore[STYLE_BLUE as usize], (0, 0, 255), "#0000FF must be restored");
+        assert_eq!(ed.style_fore[STYLE_RED as usize], (255, 0, 0), "#FF0000 must be restored");
+        assert!(ed.style_bold[STYLE_BLUE as usize], "bold must be restored");
+        assert_eq!(ed.style_size[STYLE_BLUE_LARGE_UL as usize], 13, "+3pt large size must be restored");
+        assert_eq!(ed.style_at(0), STYLE_HIDDEN, "marker style byte must be repainted");
+        assert_eq!(ed.style_at(3), STYLE_BLUE, "blue body style byte must be repainted");
+        assert_eq!(ed.style_at(15), STYLE_BLUE_LARGE_UL, "large blue body style byte must be repainted");
     }
 }

@@ -85,6 +85,9 @@ pub trait EditorOps {
     }
     fn indicator_value_at(&self, indic_id: usize, pos: usize) -> i32;
 
+    fn are_custom_styles_intact(&self) -> bool {
+        true
+    }
     fn theme_bg_fg(&self) -> ((u8, u8, u8), (u8, u8, u8));
     fn configure_styles(&mut self, cfg: &PluginConfig, indic_id: usize);
     fn set_status_bar(&mut self, text: &str);
@@ -501,6 +504,11 @@ impl EditorOps for MockEditor {
     fn indicator_value_at(&self, indic_id: usize, pos: usize) -> i32 {
         let bit = 1u64 << (indic_id & 63);
         i32::from(self.indic_bits.get(pos).copied().unwrap_or(0) & bit != 0)
+    }
+
+    #[inline]
+    fn are_custom_styles_intact(&self) -> bool {
+        !self.style_visible[STYLE_HIDDEN as usize]
     }
 
     fn theme_bg_fg(&self) -> ((u8, u8, u8), (u8, u8, u8)) {
