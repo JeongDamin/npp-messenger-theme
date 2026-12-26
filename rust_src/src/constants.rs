@@ -1,6 +1,6 @@
-//! Core domain constants, Scintilla 5 / Notepad++ v8.7.9 message IDs, and persistent `.ini` configuration.
+//! Core domain constants, Scintilla 5 / Notepad++ message IDs, and persistent `.ini` configuration.
 
-pub const PLUGIN_VERSION: &str = "4.2.4";
+pub const PLUGIN_VERSION: &str = "4.2.5";
 
 pub const FLAG_NONE: u8 = 0;
 pub const FLAG_BLUE: u8 = 1 << 0;
@@ -65,12 +65,17 @@ pub const fn bitmask_to_style(flag: u8) -> u8 {
 pub const INDIC_SPACE_WARN_DEFAULT: usize = 21;
 pub const INDIC_DOTS: isize = 10;
 
-pub const DEFAULT_LIGHT_BLUE_RGB: (u8, u8, u8) = (0, 74, 173);
-pub const DEFAULT_LIGHT_RED_RGB: (u8, u8, u8) = (212, 42, 32);
+pub const LEGACY_LIGHT_BLUE_RGB: (u8, u8, u8) = (0, 74, 173);
+pub const LEGACY_LIGHT_RED_RGB: (u8, u8, u8) = (212, 42, 32);
+pub const LEGACY_DARK_RED_RGB: (u8, u8, u8) = (255, 92, 92);
+
+/// Corporate Messenger Exact Blue (`#0000FF`) & Red (`#FF0000`)
+pub const DEFAULT_LIGHT_BLUE_RGB: (u8, u8, u8) = (0, 0, 255);
+pub const DEFAULT_LIGHT_RED_RGB: (u8, u8, u8) = (255, 0, 0);
 pub const DEFAULT_LIGHT_DIM_RGB: (u8, u8, u8) = (115, 115, 115);
 
 pub const DEFAULT_DARK_BLUE_RGB: (u8, u8, u8) = (102, 184, 255);
-pub const DEFAULT_DARK_RED_RGB: (u8, u8, u8) = (255, 92, 92);
+pub const DEFAULT_DARK_RED_RGB: (u8, u8, u8) = (255, 0, 0);
 pub const DEFAULT_DARK_DIM_RGB: (u8, u8, u8) = (142, 150, 160);
 
 pub const DEFAULT_WARN_AMBER_RGB: (u8, u8, u8) = (180, 83, 9);
@@ -155,6 +160,8 @@ pub struct PluginConfig {
     pub allow_multiline: bool,
     pub permanent_delete_markers: bool,
     pub auto_word_expand: bool,
+    pub color_bold: bool,
+    pub wcag_auto_adjust: bool,
     pub debug_log: bool,
     pub max_auto_style_bytes: usize,
     pub light_blue_rgb: (u8, u8, u8),
@@ -176,6 +183,8 @@ impl Default for PluginConfig {
             allow_multiline: false,
             permanent_delete_markers: false,
             auto_word_expand: true,
+            color_bold: true,
+            wcag_auto_adjust: false,
             debug_log: false,
             max_auto_style_bytes: DEFAULT_MAX_AUTO_STYLE_BYTES,
             light_blue_rgb: DEFAULT_LIGHT_BLUE_RGB,
@@ -197,8 +206,24 @@ fn parse_bool(val: &str, default: bool) -> bool {
     }
 }
 
-fn parse_rgb(val: &str, default: (u8, u8, u8)) -> (u8, u8, u8) {
-    let mut parts = val.split(',').map(|s| s.trim().parse::<u8>());
+pub fn parse_rgb(val: &str, default: (u8, u8, u8)) -> (u8, u8, u8) {
+    let t = val.trim();
+    let hex_opt = t
+        .strip_prefix('#')
+        .or_else(|| t.strip_prefix("0x"))
+        .or_else(|| t.strip_prefix("0X"));
+    if let Some(h) = hex_opt {
+        if h.len() == 6 && h.is_ascii() {
+            if let (Ok(r), Ok(g), Ok(b)) = (
+                u8::from_str_radix(&h[0..2], 16),
+                u8::from_str_radix(&h[2..4], 16),
+                u8::from_str_radix(&h[4..6], 16),
+            ) {
+                return (r, g, b);
+            }
+        }
+    }
+    let mut parts = t.split(',').map(|s| s.trim().parse::<u8>());
     match (parts.next(), parts.next(), parts.next(), parts.next()) {
         (Some(Ok(r)), Some(Ok(g)), Some(Ok(b)), None) => (r, g, b),
         _ => default,
@@ -244,6 +269,8 @@ impl PluginConfig {
                     cfg.permanent_delete_markers = parse_bool(val, cfg.permanent_delete_markers)
                 }
                 "auto_word_expand" => cfg.auto_word_expand = parse_bool(val, cfg.auto_word_expand),
+                "color_bold" => cfg.color_bold = parse_bool(val, cfg.color_bold),
+                "wcag_auto_adjust" => cfg.wcag_auto_adjust = parse_bool(val, cfg.wcag_auto_adjust),
                 "debug_log" => cfg.debug_log = parse_bool(val, cfg.debug_log),
                 "max_auto_style_bytes" => {
                     if let Ok(n) = val.parse::<usize>() {
@@ -263,6 +290,28 @@ impl PluginConfig {
         cfg
     }
 
+    /// Seamlessly upgrades pre-v4.2.5 auto-generated INI files that still hold the old built-in defaults
+    /// (`0,74,173` / `212,42,32`) to the exact corporate messenger palette (`#0000FF` / `#FF0000`).
+    pub fn migrate_pre_v425_defaults(&mut self, raw_ini_text: &str) -> bool {
+        if raw_ini_text.contains("v4.2.5") && raw_ini_text.contains("color_bold=") {
+            return false;
+        }
+        let mut changed = !raw_ini_text.contains("color_bold=");
+        if self.light_blue_rgb == LEGACY_LIGHT_BLUE_RGB {
+            self.light_blue_rgb = DEFAULT_LIGHT_BLUE_RGB;
+            changed = true;
+        }
+        if self.light_red_rgb == LEGACY_LIGHT_RED_RGB {
+            self.light_red_rgb = DEFAULT_LIGHT_RED_RGB;
+            changed = true;
+        }
+        if self.dark_red_rgb == LEGACY_DARK_RED_RGB {
+            self.dark_red_rgb = DEFAULT_DARK_RED_RGB;
+            changed = true;
+        }
+        changed
+    }
+
     fn format_key_value(&self, key: &str) -> Option<String> {
         match key {
             "enabled" => Some(u8::from(self.enabled).to_string()),
@@ -272,6 +321,8 @@ impl PluginConfig {
             "allow_multiline" => Some(u8::from(self.allow_multiline).to_string()),
             "permanent_delete_markers" => Some(u8::from(self.permanent_delete_markers).to_string()),
             "auto_word_expand" => Some(u8::from(self.auto_word_expand).to_string()),
+            "color_bold" => Some(u8::from(self.color_bold).to_string()),
+            "wcag_auto_adjust" => Some(u8::from(self.wcag_auto_adjust).to_string()),
             "debug_log" => Some(u8::from(self.debug_log).to_string()),
             "max_auto_style_bytes" => Some(self.max_auto_style_bytes.to_string()),
             "light_blue_rgb" => Some(format!("{},{},{}", self.light_blue_rgb.0, self.light_blue_rgb.1, self.light_blue_rgb.2)),
@@ -301,7 +352,7 @@ impl PluginConfig {
         } else {
             "\r\n"
         };
-        let known_keys: [&str; 16] = [
+        let known_keys: [&str; 18] = [
             "enabled",
             "reveal_mode",
             "large_font_delta",
@@ -309,6 +360,8 @@ impl PluginConfig {
             "allow_multiline",
             "permanent_delete_markers",
             "auto_word_expand",
+            "color_bold",
+            "wcag_auto_adjust",
             "debug_log",
             "max_auto_style_bytes",
             "light_blue_rgb",
@@ -319,7 +372,7 @@ impl PluginConfig {
             "dark_dim_rgb",
             "warn_amber_rgb",
         ];
-        let mut seen = [false; 16];
+        let mut seen = [false; 18];
         let mut out_lines: Vec<String> = Vec::new();
         let mut has_section = false;
         let mut in_target_section = true;
@@ -330,6 +383,12 @@ impl PluginConfig {
         for raw_line in normalized.split('\n') {
             let line = raw_line;
             let trimmed = line.trim();
+            if trimmed.starts_with("; Notepad++ 사내메신저 테마 (MessengerTheme v") {
+                out_lines.push(format!(
+                    "; Notepad++ 사내메신저 테마 (MessengerTheme v{PLUGIN_VERSION}) 설정 파일"
+                ));
+                continue;
+            }
             let sec_head = trimmed.split(';').next().unwrap_or(trimmed).trim();
             if sec_head.eq_ignore_ascii_case("[MessengerTheme]") {
                 has_section = true;
@@ -358,7 +417,6 @@ impl PluginConfig {
                     if let Some(new_val) = self.format_key_value(known_keys[kidx]) {
                         seen[kidx] = true;
                         let inline_comment = rhs.find(';').map(|ci| {
-                            // Preserve leading whitespace before `;`
                             let mut ws_start = ci;
                             let rb = rhs.as_bytes();
                             while ws_start > 0 && matches!(rb[ws_start - 1], b' ' | b'\t') {
@@ -384,7 +442,6 @@ impl PluginConfig {
             }
         }
 
-        // Trim single trailing empty element produced by final newline split
         if out_lines.last().is_some_and(|s| s.is_empty()) {
             out_lines.pop();
         }
@@ -414,6 +471,7 @@ impl PluginConfig {
         format!(
             "; Notepad++ 사내메신저 테마 (MessengerTheme v{ver}) 설정 파일\r\n\
              ; 이 파일을 수정한 뒤 저장(Ctrl+S)하면 Notepad++ 재시작 없이 즉시 반영됩니다.\r\n\
+             ; 색상 값은 R,G,B (예: 0,0,255) 또는 #RRGGBB (예: #0000FF, #FF0000) 형식을 모두 지원합니다.\r\n\
              [MessengerTheme]\r\n\
              enabled={enabled}\r\n\
              ; 기호 표시 모드: smart (커서가 내부에 있을 때만 표시) | never (항상 숨김) | line (현재 줄 표시) | always (항상 표시)\r\n\
@@ -428,6 +486,10 @@ impl PluginConfig {
              permanent_delete_markers={perm}\r\n\
              ; 드래그 선택 없이 커서가 단어에 닿아 있을 때 자동 단어 감싸기 (1=켜짐, 0=꺼짐)\r\n\
              auto_word_expand={word}\r\n\
+             ; 파랑/빨강 강조 텍스트 기본 볼드체 적용 여부 (1=파랑·빨강도 볼드체 적용, 0=**볼드**에만 적용)\r\n\
+             color_bold={cbold}\r\n\
+             ; WCAG 명도 대비 자동 보정 여부 (0=사내 메신저 순정 #0000FF/#FF0000 색상 그대로 유지, 1=4.5:1 자동 보정)\r\n\
+             wcag_auto_adjust={wcag}\r\n\
              ; 실시간 상세 진단 로그 기록 (0=기동/예외만 기록, 1=모든 이벤트 상세 기록)\r\n\
              debug_log={dbg}\r\n\
              ; 대용량 텍스트(.txt) 자동 열기 시 자동 서식 최대 바이트 (기본 2097152 = 2MB)\r\n\
@@ -447,6 +509,8 @@ impl PluginConfig {
             ml = u8::from(self.allow_multiline),
             perm = u8::from(self.permanent_delete_markers),
             word = u8::from(self.auto_word_expand),
+            cbold = u8::from(self.color_bold),
+            wcag = u8::from(self.wcag_auto_adjust),
             dbg = u8::from(self.debug_log),
             max_b = self.max_auto_style_bytes,
             lb0 = self.light_blue_rgb.0, lb1 = self.light_blue_rgb.1, lb2 = self.light_blue_rgb.2,
@@ -461,7 +525,7 @@ impl PluginConfig {
 }
 
 // ===========================================================================
-// Verified Scintilla 5 & Notepad++ v8.7.9 Numeric Message Constants
+// Verified Scintilla 5 & Notepad++ Numeric Message Constants
 // ===========================================================================
 pub const SCI_INSERTTEXT: u32 = 2003;
 pub const SCI_CLEARALL: u32 = 2004;
@@ -600,7 +664,7 @@ pub const MT_IPC_RELOAD_CONFIG: i32 = 2;
 pub const MT_IPC_SET_ENABLED: i32 = 3;
 pub const MT_IPC_RUN_SHORTCUT: i32 = 4;
 pub const MT_IPC_GET_WARN_INDICATOR_ID: i32 = 5;
-pub const MT_PLUGIN_VERSION_HEX: u32 = 0x0004_0204;
+pub const MT_PLUGIN_VERSION_HEX: u32 = 0x0004_0205;
 
 pub const STATUSBAR_DOC_TYPE: usize = 0;
 

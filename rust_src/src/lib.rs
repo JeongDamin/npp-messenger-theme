@@ -210,8 +210,8 @@ mod qa_unit_tests {
 
     #[test]
     fn e2_communication_info_abi_and_version_sync() {
-        assert_eq!(PLUGIN_VERSION, "4.2.4");
-        assert_eq!(MT_PLUGIN_VERSION_HEX, 0x0004_0204);
+        assert_eq!(PLUGIN_VERSION, "4.2.5");
+        assert_eq!(MT_PLUGIN_VERSION_HEX, 0x0004_0205);
         #[cfg(target_pointer_width = "64")]
         assert_eq!(core::mem::size_of::<crate::win32_plugin::CommunicationInfo>(), 24);
         #[cfg(target_pointer_width = "32")]
@@ -250,5 +250,36 @@ mod qa_unit_tests {
         ctrl.config.reveal_mode = RevealMode::Always;
         ctrl.sync_view(&mut ed, k0, L_TEXT, "shared.txt", false);
         assert_eq!(ed.style_at(0), STYLE_DIM_MARKER, "Pane 0 must detect shared-doc reveal_mode change");
+    }
+
+    #[test]
+    fn e5_corporate_exact_hex_colors_bold_and_ini_migration() {
+        let mut ctrl = MessengerController::new(PluginConfig::default());
+        let key = ViewCacheKey { buffer_id: 21, view_slot: 0 };
+        let mut ed = MockEditor::new(b"(( blue )) [[ red ]] ((( lblue ))) [[[ lred ]]]", 65001);
+        ctrl.sync_view(&mut ed, key, L_TEXT, "msg.txt", true);
+
+        // Exact #0000FF and #FF0000 on white background + Bold ON by default!
+        assert_eq!(ed.style_fore[STYLE_BLUE as usize], (0, 0, 255));
+        assert_eq!(ed.style_fore[STYLE_RED as usize], (255, 0, 0));
+        assert!(ed.style_bold[STYLE_BLUE as usize]);
+        assert!(ed.style_bold[STYLE_RED as usize]);
+        assert!(ed.style_bold[STYLE_BLUE_LARGE_UL as usize]);
+        assert!(ed.style_bold[STYLE_RED_LARGE_UL as usize]);
+
+        // Verify #RRGGBB hex syntax in INI
+        let hex_cfg = PluginConfig::from_ini_str("[MessengerTheme]\nlight_blue_rgb=#0000FF\nlight_red_rgb=#FF0000\ncolor_bold=0\n");
+        assert_eq!(hex_cfg.light_blue_rgb, (0, 0, 255));
+        assert_eq!(hex_cfg.light_red_rgb, (255, 0, 0));
+        assert!(!hex_cfg.color_bold);
+
+        // Verify seamless upgrade from v4.2.4 INI defaults
+        let old_v424_ini = "; Notepad++ 사내메신저 테마 (MessengerTheme v4.2.4) 설정 파일\r\n[MessengerTheme]\r\nenabled=1\r\nreveal_mode=never\r\nlight_blue_rgb=0,74,173\r\nlight_red_rgb=212,42,32\r\n";
+        let mut mig_cfg = PluginConfig::from_ini_str(old_v424_ini);
+        assert!(mig_cfg.migrate_pre_v425_defaults(old_v424_ini));
+        assert_eq!(mig_cfg.light_blue_rgb, (0, 0, 255));
+        assert_eq!(mig_cfg.light_red_rgb, (255, 0, 0));
+        assert!(mig_cfg.color_bold);
+        assert_eq!(mig_cfg.reveal_mode, RevealMode::Never);
     }
 }

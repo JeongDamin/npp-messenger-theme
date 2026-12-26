@@ -1,4 +1,4 @@
-//! WCAG 2.1 AA Relative Luminance & Dynamic Contrast Solver (`>= 4.5:1`).
+//! WCAG 2.1 AA Relative Luminance, Dynamic Contrast Solver, & Exact Corporate Palette Resolver.
 
 #[inline]
 pub fn srgb_channel_to_linear(channel_8bit: u8) -> f64 {
@@ -34,6 +34,20 @@ fn round_channel(val: f64) -> u8 {
 #[inline]
 pub fn is_dark_background(bg_rgb: (u8, u8, u8)) -> bool {
     wcag_relative_luminance(bg_rgb) < 0.1791287847
+}
+
+/// Preserves exact corporate messenger colors (e.g. `#0000FF` and `#FF0000` on white `#FFFFFF`,
+/// where `#FF0000` has 4.00:1 contrast) when `wcag_auto_adjust == false`, intervening only if
+/// foreground and background are nearly indistinguishable (`< 1.8:1`).
+#[inline]
+pub fn resolve_emphasis_color(fg_rgb: (u8, u8, u8), bg_rgb: (u8, u8, u8), wcag_auto_adjust: bool) -> (u8, u8, u8) {
+    if wcag_auto_adjust {
+        ensure_wcag_contrast(fg_rgb, bg_rgb, 4.5)
+    } else if wcag_contrast_ratio(fg_rgb, bg_rgb) < 1.8 {
+        ensure_wcag_contrast(fg_rgb, bg_rgb, 3.5)
+    } else {
+        fg_rgb
+    }
 }
 
 pub fn ensure_wcag_contrast(fg_rgb: (u8, u8, u8), bg_rgb: (u8, u8, u8), min_ratio: f64) -> (u8, u8, u8) {

@@ -4,7 +4,7 @@
 
 use crate::constants::*;
 use crate::encoding::LineIter;
-use crate::wcag::{ensure_wcag_contrast, is_dark_background};
+use crate::wcag::{ensure_wcag_contrast, is_dark_background, resolve_emphasis_color};
 
 pub trait EditorOps {
     fn doc_len(&self) -> usize;
@@ -510,15 +510,15 @@ impl EditorOps for MockEditor {
     fn configure_styles(&mut self, cfg: &PluginConfig, _indic_id: usize) {
         let (bg, fg) = self.theme_bg_fg();
         let is_dark = is_dark_background(bg);
-        let blue = ensure_wcag_contrast(
+        let blue = resolve_emphasis_color(
             if is_dark { cfg.dark_blue_rgb } else { cfg.light_blue_rgb },
             bg,
-            4.5,
+            cfg.wcag_auto_adjust,
         );
-        let red = ensure_wcag_contrast(
+        let red = resolve_emphasis_color(
             if is_dark { cfg.dark_red_rgb } else { cfg.light_red_rgb },
             bg,
-            4.5,
+            cfg.wcag_auto_adjust,
         );
         let dim = ensure_wcag_contrast(
             if is_dark { cfg.dark_dim_rgb } else { cfg.light_dim_rgb },
@@ -552,6 +552,11 @@ impl EditorOps for MockEditor {
         ] {
             self.style_size[st as usize] = large_sz;
             self.style_underline[st as usize] = true;
+        }
+        if cfg.color_bold {
+            for st in [STYLE_BLUE, STYLE_RED, STYLE_BLUE_LARGE_UL, STYLE_RED_LARGE_UL] {
+                self.style_bold[st as usize] = true;
+            }
         }
         for st in [
             STYLE_BOLD,

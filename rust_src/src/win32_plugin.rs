@@ -184,7 +184,7 @@ pub mod imp {
     use crate::controller::{MessengerController, ModEditEvent, ViewCacheKey};
     use crate::editor::EditorOps;
     use crate::shortcuts::ShortcutAction;
-    use crate::wcag::{colorref_to_rgb, ensure_wcag_contrast, is_dark_background, rgb_to_colorref};
+    use crate::wcag::{colorref_to_rgb, ensure_wcag_contrast, is_dark_background, resolve_emphasis_color, rgb_to_colorref};
     use core::ffi::c_void;
     use core::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicUsize, Ordering};
     use std::cell::{Cell, RefCell, UnsafeCell};
@@ -1812,15 +1812,15 @@ pub mod imp {
             let (font_cstr, base_size_frac) = self.detect_base_font_and_size();
             let is_dark = is_dark_background(bg);
 
-            let blue = ensure_wcag_contrast(
+            let blue = resolve_emphasis_color(
                 if is_dark { cfg.dark_blue_rgb } else { cfg.light_blue_rgb },
                 bg,
-                4.5,
+                cfg.wcag_auto_adjust,
             );
-            let red = ensure_wcag_contrast(
+            let red = resolve_emphasis_color(
                 if is_dark { cfg.dark_red_rgb } else { cfg.light_red_rgb },
                 bg,
-                4.5,
+                cfg.wcag_auto_adjust,
             );
             let dim = ensure_wcag_contrast(
                 if is_dark { cfg.dark_dim_rgb } else { cfg.light_dim_rgb },
@@ -1863,6 +1863,11 @@ pub mod imp {
             ] {
                 self.call(SCI_STYLESETSIZEFRACTIONAL, st as usize, large_size_frac as isize);
                 self.call(SCI_STYLESETUNDERLINE, st as usize, 1);
+            }
+            if cfg.color_bold {
+                for st in [STYLE_BLUE, STYLE_RED, STYLE_BLUE_LARGE_UL, STYLE_RED_LARGE_UL] {
+                    self.call(SCI_STYLESETBOLD, st as usize, 1);
+                }
             }
             for st in [
                 STYLE_BOLD,
@@ -2185,7 +2190,14 @@ pub mod imp {
             let ini_path_w = win32_join_filename(&cfg_dir_w, "MessengerTheme.ini");
             if win32_path_exists(&ini_path_w) {
                 if let Some(txt) = read_text_utf8_or_utf16(&ini_path_w) {
-                    self.ctrl.config = PluginConfig::from_ini_str(&txt);
+                    let mut parsed_cfg = PluginConfig::from_ini_str(&txt);
+                    let migrated = parsed_cfg.migrate_pre_v425_defaults(&txt);
+                    self.ctrl.config = parsed_cfg;
+                    if migrated {
+                        let updated = self.ctrl.config.update_ini_preserving_comments(&txt);
+                        let _ = write_atomic_utf8(&ini_path_w, &updated);
+                        diag_log_step(104, b"migrated pre-v4.2.5 INI to #0000FF/#FF0000 + color_bold=1", true);
+                    }
                 }
             } else {
                 let _ = write_atomic_utf8(&ini_path_w, &self.ctrl.config.to_ini_string());
